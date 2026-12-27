@@ -3,50 +3,106 @@
 <head>
 <meta charset="utf-8">
 <title>Yggdrasil — Cosmic Tree of Time</title>
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <link rel="icon" href="data:,">
 <style>
 :root{color-scheme:dark}
-html,body{margin:0;height:100%;background:#041213;overflow:hidden;color:#d6efe4;font:12px/1.4 system-ui,-apple-system,sans-serif}
-canvas{display:block;touch-action:none}
-#ui{position:fixed;left:0;right:0;bottom:0;padding:12px 14px calc(12px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;background:linear-gradient(transparent,#020b0cd9);opacity:.38;transition:opacity .35s}
-#ui:hover,#ui:focus-within{opacity:1}
+html,body{margin:0;padding:0;width:100%;height:100%;height:100dvh;touch-action:none;background:#041213;overflow:hidden;overscroll-behavior:none;color:#d6efe4;font:12px/1.4 system-ui,-apple-system,sans-serif}
+html{position:fixed;inset:0}
+body{position:fixed;inset:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+canvas{display:block;touch-action:none;position:fixed;left:0;top:0}
+#ui{position:fixed;left:0;right:0;bottom:0;z-index:3;padding:18px max(14px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:8px;align-items:center;background:linear-gradient(transparent,#020b0ce6);opacity:0;visibility:hidden;transform:translateY(12px);pointer-events:none;transition:opacity .35s,transform .35s,visibility 0s .35s}
+#ui.show{opacity:.92;visibility:visible;transform:none;pointer-events:auto;transition:opacity 1.6s,transform 1.6s,visibility 0s}
+#ui.show:hover,#ui.show:focus-within{opacity:1}
 #ui.off{display:none}
-button,select{background:#041413b8;color:inherit;border:1px solid #3cd68244;border-radius:4px;padding:5px 9px;font:inherit;cursor:pointer}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;max-width:100%}
+#seek{width:100%}
+#settings{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:center;box-sizing:border-box;max-width:min(760px,100%);max-height:42vh;max-height:42dvh;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;padding:10px;background:#041413e6;border:1px solid #3cd68244;border-radius:8px}
+#settings[hidden],#soundBtn[hidden],button[hidden],label[hidden]{display:none}
+button,select{background:#041413b8;color:inherit;border:1px solid #3cd68244;border-radius:4px;padding:5px 9px;font:inherit;cursor:pointer;touch-action:manipulation}
 button:hover,select:hover{border-color:#58ea9699;background:#07211dcc}
 label{display:flex;gap:5px;align-items:center}
 input[type=range]{accent-color:#2fd678;width:82px;cursor:pointer}
-#seek{flex:1 1 100%;width:100%}
+button:disabled{opacity:.4;cursor:default}
+#audio{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;align-items:center;padding:0 8px;border-left:1px solid #3cd68233;border-right:1px solid #3cd68233}
+#musicStatus{opacity:.75}
 #time{min-width:74px;text-align:center;font-variant-numeric:tabular-nums;opacity:.92}
+#soundBtn{position:fixed;z-index:4;right:max(14px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));border-radius:99px;padding:8px 14px;opacity:.8}
+#loader{position:fixed;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;background:#041213;letter-spacing:.12em;transition:opacity 1.2s,visibility 0s 1.2s}
+#loader.gone{opacity:0;visibility:hidden;pointer-events:none}
+#loader span{animation:breathe 1.8s ease-in-out infinite alternate}
+@keyframes breathe{from{opacity:.25}to{opacity:.85}}
+@media (pointer:coarse){
+  button,select{min-height:44px;min-width:44px;font-size:13px}
+  input[type=range]{height:32px}
+  #settings label{min-height:44px}
+  #musicStatus{display:none}
+  #audio{border:0;padding:0}
+}
+@media (max-height:500px){
+  #ui{padding-top:8px;gap:4px}
+  .row{gap:5px}
+  .row button{padding:4px 7px;font-size:12px}
+  #time,#musicStatus,#volLabel{font-size:0}
+  #time{display:none}
+  #volLabel input{width:60px}
+  #seek{height:22px}
+  #settings{max-height:38vh;max-height:38dvh}
+}
 </style>
 </head>
 <body>
+<div id="loader" role="status"><span>Awakening Yggdrasil…</span></div>
+<button id="soundBtn" hidden>🔈 Tap for sound</button>
 <div id="ui">
+  <div id="settings" hidden>
+    <button id="replay2">Replay formation</button>
+    <label>Speed<select id="speed" aria-label="Speed">
+      <option value="0.5">0.5×</option>
+      <option value="1" selected>1×</option>
+      <option value="2">2×</option>
+    </select></label>
+    <select id="shotSel" aria-label="Cinematic shot">
+      <option value="auto">Auto sequence</option>
+      <option value="establish">Establishing shot</option>
+      <option value="low">Heroic low angle</option>
+      <option value="orbit">Slow orbit</option>
+      <option value="aerial">Aerial overview</option>
+    </select>
+    <button id="camPause">Pause camera</button>
+    <span id="shotName"></span>
+    <button id="reset">Reset camera</button>
+    <label title="Drag: orbit. Right or middle drag: pan. Wheel: zoom. WASD, Q/E: fly. Shift: faster.">Move speed<input type="range" id="mv" min="4" max="60" value="18"></label>
+    <label>Quality<select id="quality" aria-label="Quality">
+      <option value="0.4">Low</option>
+      <option value="0.65">Medium</option>
+      <option value="0.85">High</option>
+      <option value="1" selected>Ultra</option>
+    </select></label>
+    <label>Density<input type="range" id="dens" min="0.1" max="1" step="0.05" value="1"></label>
+    <label>Bloom<input type="range" id="bloom" min="0" max="1.2" step="0.05" value="0.22"></label>
+    <button id="hide">Hide controls (H)</button>
+  </div>
   <input type="range" id="seek" min="0" max="40" step="0.01" value="0" aria-label="Timeline">
-  <button id="play">Pause</button>
-  <button id="restart">Restart</button>
-  <span id="time">0.0 / 40.0 s</span>
-  <select id="speed" aria-label="Speed">
-    <option value="0.5">0.5×</option>
-    <option value="1" selected>1×</option>
-    <option value="2">2×</option>
-  </select>
-  <button id="cam">Free camera</button>
-  <select id="quality" aria-label="Quality">
-    <option value="0.4">Low</option>
-    <option value="0.65">Medium</option>
-    <option value="0.85">High</option>
-    <option value="1" selected>Ultra</option>
-  </select>
-  <label>Density<input type="range" id="dens" min="0.1" max="1" step="0.05" value="1"></label>
-  <label>Bloom<input type="range" id="bloom" min="0" max="1.2" step="0.05" value="0.36"></label>
-  <button id="full">Fullscreen</button>
-  <button id="shot">Screenshot</button>
-  <button id="hide">Hide controls (H)</button>
+  <div class="row">
+    <button id="replay">Replay</button>
+    <button id="play">Pause</button>
+    <span id="time">0.0 / 40.0 s</span>
+    <button id="cam">Mode: cinematic</button>
+    <span id="audio">
+      <button id="musicPlay">Play music</button>
+      <button id="musicMute">Mute</button>
+      <label id="volLabel">Volume<input type="range" id="musicVol" min="0" max="1" step="0.01" value="0.6"></label>
+      <span id="musicStatus" role="status">Music stopped</span>
+    </span>
+    <button id="settingsBtn" aria-expanded="false" aria-controls="settings">Settings</button>
+    <button id="shot">Screenshot</button>
+    <button id="full">Fullscreen</button>
+  </div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
-(() => {
+function initYggdrasil() {
 const $ = id => document.getElementById(id);
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const TAU = Math.PI * 2;
@@ -76,88 +132,9 @@ const rng = mulberry32(20261226);
 const rand = (a = 0, b = 1) => a + (b - a) * rng();
 const randSign = () => rng() < 0.5 ? -1 : 1;
 
-// Fast 2D value noise for baked procedural cloud textures
-function makeNoise2D(seed) {
-  const r = mulberry32(seed);
-  const perm = new Uint8Array(512);
-  const vals = new Float32Array(256);
-  for (let i = 0; i < 256; i++) { perm[i] = i; vals[i] = r(); }
-  for (let i = 255; i > 0; i--) {
-    const j = Math.floor(r() * (i + 1));
-    const tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp;
-  }
-  for (let i = 0; i < 256; i++) perm[i + 256] = perm[i];
-  const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
-  return (x, y) => {
-    const xi = Math.floor(x) & 255, yi = Math.floor(y) & 255;
-    const xf = x - Math.floor(x), yf = y - Math.floor(y);
-    const u = fade(xf), v = fade(yf);
-    const aa = vals[perm[perm[xi] + yi]];
-    const ab = vals[perm[perm[xi] + yi + 1]];
-    const ba = vals[perm[perm[xi + 1] + yi]];
-    const bb = vals[perm[perm[xi + 1] + yi + 1]];
-    return lerp(lerp(aa, ba, u), lerp(ab, bb, u), v);
-  };
-}
-
-function makeCloudTexture(seed, sharpness = 1.0) {
-  const size = 256;
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = size;
-  const ctx = cv.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
-  const n1 = makeNoise2D(seed);
-  const n2 = makeNoise2D(seed + 137);
-
-  const fbm = (n, x, y) => {
-    let s = 0, a = 0.5, f = 1.0;
-    for (let o = 0; o < 5; o++) {
-      s += a * n(x * f, y * f);
-      f *= 2.04;
-      a *= 0.5;
-    }
-    return s;
-  };
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = (x / size) * 2 - 1;
-      const v = (y / size) * 2 - 1;
-      const r = Math.hypot(u, v);
-      const radial = Math.max(0, 1 - r);
-      const edge = radial * radial * (3 - 2 * radial);
-
-      // Domain-warped organic billow
-      const wx = fbm(n1, u * 2.2 + 4.1, v * 2.2 + 1.7);
-      const wy = fbm(n2, u * 2.2 + 9.3, v * 2.2 + 6.4);
-      const d = fbm(n1, u * 2.6 + wx * 1.4, v * 2.6 + wy * 1.4);
-      const detail = n2(u * 6.5 + wy * 2.0, v * 6.5 + wx * 2.0);
-      const wisp = clamp((d * 0.8 + detail * 0.2 - 0.24) * 1.75, 0, 1);
-      const alpha = clamp(Math.pow(wisp, sharpness) * Math.pow(edge, 0.85), 0, 1);
-
-      // Encode subtle internal light gradient in RGB so clouds have sculptural volume!
-      const shade = clamp(0.55 + 0.45 * (d * 0.75 + (0.5 - v * 0.3) * 0.35), 0, 1);
-      const idx = (y * size + x) * 4;
-      const g = Math.round(shade * 255);
-      data[idx] = g;
-      data[idx + 1] = g;
-      data[idx + 2] = g;
-      data[idx + 3] = Math.round(alpha * 255);
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.needsUpdate = true;
-  return tex;
-}
-
 // Renderer, scene, camera
 const renderer = new THREE.WebGLRenderer({
-  antialias: true,
-  preserveDrawingBuffer: true,
+  antialias: false, // the scene is drawn into a render target, so canvas MSAA only costs GPU memory
   powerPreference: 'high-performance'
 });
 renderer.setClearColor(0x041213, 1);
@@ -230,9 +207,6 @@ function makeBranch(opts) {
     orderEnd: opts.orderEnd,
     hueSeed: opts.hueSeed ?? rng(),
     swaySeed: opts.swaySeed ?? rng() * 100,
-    shadeSeed: opts.shadeSeed ?? rng(),
-    isDistant: !!opts.isDistant,
-    isConnector: !!opts.isConnector,
     curve,
     points,
     T: frames.T,
@@ -269,67 +243,65 @@ function buildTreeSkeleton() {
   const primaryRoots = [];
   let nextId = 0;
 
-  // MONUMENTAL ancient trunk: wide flared buttress base -> powerful thick twisting waist -> broad crown fork
+  // Massive gnarled organic trunk: wide buttressed flare -> powerful twisted waist -> broad shoulders
   const trunkCtrl = [
-    V(0.0, -4.5, 0.0),
-    V(0.9, 4.5, -0.4),
-    V(1.6, 13.0, -0.9),
-    V(-0.7, 21.5, 0.7),
-    V(-0.3, 29.5, 0.3)
+    V(0.0, -3.5, 0.0),
+    V(0.6, 4.0, -0.3),
+    V(1.2, 11.5, -0.7),
+    V(-0.4, 19.0, 0.5),
+    V(-0.2, 26.5, 0.2)
   ];
   const trunkCurve = new THREE.CatmullRomCurve3(trunkCtrl);
   const trunkRadiusAt = u => {
-    const y = lerp(-4.5, 29.5, u);
-    const knot = Math.sin(u * Math.PI * 3.1) * 0.65;
-    if (y < 10.0) {
-      const k = ss(10.0, -4.5, y);
-      return lerp(6.8, 13.6, Math.pow(k, 1.65)) + knot;
+    const y = lerp(-3.5, 26.5, u);
+    const knot = Math.sin(u * Math.PI * 3.1) * 0.35;
+    if (y < 9.5) {
+      const k = ss(9.5, -3.5, y);
+      return lerp(4.8, 9.6, Math.pow(k, 1.75)) + knot;
     }
-    if (y < 19.5) {
-      const k = ss(10.0, 19.5, y);
-      return lerp(6.8, 6.2, k) + knot;
+    if (y < 18.0) {
+      const k = ss(9.5, 18.0, y);
+      return lerp(4.8, 4.5, k) + knot;
     }
-    const k = ss(19.5, 29.5, y);
-    return lerp(6.2, 10.6, Math.pow(k, 1.15)) + knot;
+    const k = ss(18.0, 26.5, y);
+    return lerp(4.5, 6.8, Math.pow(k, 1.15)) + knot;
   };
 
-  // Massive core trunk spine
+  // Core trunk spine
   branches.push(makeBranch({
     id: nextId++,
     region: 'trunk',
     depth: 0,
     ctrlPts: trunkCtrl,
     samples: 44,
-    rStart: 8.6,
-    rEnd: 6.4,
+    rStart: 6.2,
+    rEnd: 4.4,
     orderStart: 0.06,
     orderEnd: 0.34,
     hueSeed: 0.5,
-    shadeSeed: 0.75,
     isCoreSpine: true
   }));
 
-  // 48 intertwined twisting structural trunk strands (thick dark gnarled boles + fine winding luminous cables!)
-  const numTrunkRibs = 48;
+  // 34 intertwined twisting trunk ribs with visible dark crevices & buttressed root flare
+  const numTrunkRibs = 34;
   for (let i = 0; i < numTrunkRibs; i++) {
-    const isMajor = (i % 3 === 0);
-    const baseAngle = (i / numTrunkRibs) * TAU + rand(-0.11, 0.11);
-    const twistDir = (i % 4 === 0) ? -1.0 : 1.0;
-    const twistTotal = rand(0.95, 1.95) * twistDir;
-    const radScale = isMajor ? rand(0.76, 1.18) : rand(0.58, 1.06);
-    const topExt = rand(-3.5, isMajor ? 13.5 : 8.0);
-    const botExt = rand(isMajor ? -7.5 : -4.5, 2.2);
+    const baseAngle = (i / numTrunkRibs) * TAU + rand(-0.10, 0.10);
+    const twistDir = (i % 5 === 0) ? -1.0 : 1.0;
+    const twistTotal = rand(0.85, 1.65) * twistDir;
+    const radScale = rand(0.66, 1.14);
+    const topExt = rand(-3.5, 6.2);
+    const botExt = rand(-3.8, 1.8);
     const pts = [];
-    const steps = 14;
+    const steps = 13;
     for (let k = 0; k <= steps; k++) {
       const u = k / steps;
       const c = trunkCurve.getPoint(u);
-      const endTuck = k === 0 ? rand(0.54, 0.98) : (k === steps ? rand(0.42, 0.92) : 1.0);
-      const flareOut = k === steps ? (topExt > 2.0 ? 1.85 : 1.18) : (k === 0 ? 1.72 : 1.0);
-      const ribWave = 1.0 + Math.sin(u * Math.PI * 2.6 + i * 1.37) * 0.17;
+      const endTuck = k === 0 ? rand(0.50, 0.90) : (k === steps ? rand(0.36, 0.78) : 1.0);
+      const flareOut = k === steps ? (topExt > 1.5 ? 1.55 : 1.08) : (k === 0 ? 1.48 : 1.0);
+      const ribWave = 1.0 + Math.sin(u * Math.PI * 2.5 + i * 1.37) * 0.14;
       const r = trunkRadiusAt(u) * radScale * endTuck * flareOut * ribWave;
-      const a = baseAngle + u * twistTotal + Math.sin(u * Math.PI * 2.2 + i) * 0.22;
-      const yShift = k === 0 ? botExt : (k === 1 ? botExt * 0.45 : (k === steps ? topExt : (k === steps - 1 ? topExt * 0.48 : 0)));
+      const a = baseAngle + u * twistTotal + Math.sin(u * Math.PI * 2.1 + i) * 0.18;
+      const yShift = k === 0 ? botExt : (k === 1 ? botExt * 0.42 : (k === steps ? topExt : (k === steps - 1 ? topExt * 0.45 : 0)));
       pts.push(V(
         c.x + Math.cos(a) * r,
         c.y + yShift,
@@ -342,20 +314,19 @@ function buildTreeSkeleton() {
       depth: 0,
       ctrlPts: pts,
       samples: 36,
-      rStart: isMajor ? rand(0.85, 1.48) : rand(0.32, 0.65),
-      rEnd: isMajor ? rand(0.55, 0.98) : rand(0.22, 0.48),
+      rStart: rand(0.42, 0.85),
+      rEnd: rand(0.28, 0.62),
       orderStart: 0.08 + rand(0.0, 0.06),
       orderEnd: 0.36 + rand(0.0, 0.05),
-      hueSeed: rng(),
-      shadeSeed: isMajor ? rand(0.12, 0.52) : rand(0.58, 1.0)
+      hueSeed: rng()
     });
     branches.push(br);
     trunkRibs.push(br);
   }
 
-  // Recursive canopy generator: VAST, ASYMMETRICAL, HORIZONTALLY EXPANSIVE cosmic World Tree!
-  // Reaches horizontally, diagonally, forward, and deep back into space — NOT a symmetrical leafless fan!
-  function buildCanopyCurve(origin, dir, length, depth, isApex, isSprawling) {
+  // Recursive canopy generator: monumental ROUNDED-DOME ancient World Tree (like Loki S2 Yggdrasil!)
+  // Sweeping broad shoulders that curve gracefully upward and slightly inward near the upper dome
+  function buildCanopyCurve(origin, dir, length, depth, isApex) {
     const segs = 6;
     const pts = [origin.clone()];
     const cur = origin.clone();
@@ -363,7 +334,7 @@ function buildTreeSkeleton() {
     const stepLen = length / segs;
     const { u: latU, v: latV } = perpBasis(d);
     const bendPhase = rand(0, TAU);
-    const bendAmt = rand(0.16, 0.38) * (depth === 1 ? 1.05 : 1.32);
+    const bendAmt = rand(0.14, 0.34) * (depth === 1 ? 0.95 : 1.25);
 
     for (let k = 1; k <= segs; k++) {
       const f = k / segs;
@@ -371,53 +342,53 @@ function buildTreeSkeleton() {
       const radOut = V(cur.x, 0, cur.z);
       if (radOut.lengthSq() > 4) {
         radOut.normalize();
-        if (isSprawling) {
-          // Massive sweeping lateral cosmic arms travel boldly horizontally/diagonally!
-          d.addScaledVector(radOut, 0.14);
-        } else if (cur.y > 54 && distFromAxis > 38 && !isApex) {
-          d.addScaledVector(radOut, -0.04 * f);
+        // Lower-inner boughs push outward broadly; high-outer limbs gently cradle inward slightly into rounded dome!
+        if (cur.y > 46 && distFromAxis > 24 && !isApex) {
+          d.addScaledVector(radOut, -0.05 * f);
         } else if (depth <= 2) {
-          d.addScaledVector(radOut, 0.09);
+          d.addScaledVector(radOut, 0.06);
         }
       }
-      // Subtle varied lift (horizontal sprawling arms stay low/sweeping, upper arms arch grandly!)
-      const upLift = isApex ? 0.14 : (isSprawling ? (0.01 + 0.02 * f) : (cur.y < 38 ? 0.05 : 0.07 + 0.04 * f));
+      // Graceful upward curve forming rounded tree crown (NOT flat V-fan!)
+      const upLift = isApex ? 0.14 : (cur.y < 36 ? 0.08 : 0.10 + 0.05 * f);
       d.y += upLift;
-      const wave = Math.sin(f * Math.PI * 1.75 + bendPhase) * bendAmt;
-      const wave2 = Math.cos(f * Math.PI * 1.45 + bendPhase * 1.7) * bendAmt * 0.78;
-      d.addScaledVector(latU, wave * 0.48).addScaledVector(latV, wave2 * 0.48);
-      if (isSprawling) d.y = clamp(d.y, -0.14, 0.34);
-      else if (d.y < -0.08 && cur.y < 34 && depth >= 2) d.y = -0.06;
-      else if (d.y < 0.02 && cur.y >= 34) d.y = 0.04 + rand(0.01, 0.09);
+      // Organic gnarled bending
+      const wave = Math.sin(f * Math.PI * 1.65 + bendPhase) * bendAmt;
+      const wave2 = Math.cos(f * Math.PI * 1.35 + bendPhase * 1.7) * bendAmt * 0.72;
+      d.addScaledVector(latU, wave * 0.45).addScaledVector(latV, wave2 * 0.45);
+      // Slight gentle droop allowed only on very lowest sweeping oak shoulders
+      if (d.y < -0.06 && cur.y < 30 && depth >= 2) d.y = -0.04;
+      else if (d.y < 0.04 && cur.y >= 30) d.y = 0.06 + rand(0.02, 0.10);
       d.normalize();
-      cur.addScaledVector(d, stepLen * rand(0.88, 1.16));
+      cur.addScaledVector(d, stepLen * rand(0.90, 1.12));
 
-      const minFloor = isSprawling ? 17.5 : (21.5 + Math.min(distFromAxis * 0.06, 4.5));
-      if (cur.y < minFloor && depth >= 2) cur.y = minFloor + rand(0.3, 1.8);
+      // Keep lower boughs clear of trunk waist
+      const minFloor = 21.5 + Math.min(distFromAxis * 0.08, 4.0);
+      if (cur.y < minFloor && depth >= 2) cur.y = minFloor + rand(0.3, 1.6);
 
-      // Enormous organic asymmetric crown envelope (~92 radius, irregular multi-lobed silhouettes!)
+      // Broad natural asymmetric dome silhouette (higher lush rounded center ~y=75, sweeping wide shoulders!)
       const ang = Math.atan2(cur.z, cur.x);
-      const asym = Math.sin(ang * 2.0 + 0.9) * 9.5 + Math.sin(ang * 3.0 - 0.6) * 6.8 + Math.cos(ang * 5.0 + 1.4) * 3.8;
-      const maxRAtH = 92.0 + asym;
+      const asym = Math.sin(ang * 2.0 + 0.7) * 5.2 + Math.sin(ang * 3.0 - 0.5) * 4.2 + Math.cos(ang * 5.0 + 1.1) * 2.4;
+      const maxRAtH = 68.0 + asym * 0.9;
       if (distFromAxis > maxRAtH) {
-        const pull = (distFromAxis - maxRAtH) * 0.38;
+        const pull = (distFromAxis - maxRAtH) * 0.40;
         cur.x -= (cur.x / distFromAxis) * pull;
         cur.z -= (cur.z / distFromAxis) * pull;
       }
-      const domeY = 81.5 - Math.pow(distFromAxis / 90.0, 1.48) * 36.0 + asym * 0.95;
-      if (cur.y > domeY) cur.y = lerp(cur.y, domeY, 0.48);
+      const domeY = 76.5 - Math.pow(distFromAxis / 66.0, 1.55) * 34.0 + asym * 0.95;
+      if (cur.y > domeY) cur.y = lerp(cur.y, domeY, 0.52);
       pts.push(cur.clone());
     }
     return { pts, endDir: d };
   }
 
-  function growCanopy(origin, dir, length, rStart, depth, orderStart, hueSeed, swaySeed, isApex = false, isSprawling = false) {
-    const { pts, endDir } = buildCanopyCurve(origin, dir, length, depth, isApex, isSprawling);
+  function growCanopy(origin, dir, length, rStart, depth, orderStart, hueSeed, swaySeed, isApex = false) {
+    const { pts, endDir } = buildCanopyCurve(origin, dir, length, depth, isApex);
+    // Monotonic progressive growth across stages 6, 7, 8!
     const orderDur = depth === 1 ? 0.19 : depth === 2 ? 0.15 : depth === 3 ? 0.13 : 0.11;
     const orderEnd = Math.min(0.99, orderStart + orderDur);
-    const rEnd = rStart * (depth === 1 ? 0.58 : depth === 2 ? 0.55 : depth === 3 ? 0.48 : 0.24);
-    const samples = depth === 1 ? 24 : depth === 2 ? 17 : depth === 3 ? 11 : 8;
-    const shadeSeed = depth === 1 ? rand(0.18, 0.95) : clamp(rng() * 0.85 + 0.1, 0, 1);
+    const rEnd = rStart * (depth === 1 ? 0.60 : depth === 2 ? 0.56 : depth === 3 ? 0.50 : 0.25);
+    const samples = depth === 1 ? 24 : depth === 2 ? 17 : depth === 3 ? 12 : 10;
 
     const br = makeBranch({
       id: nextId++,
@@ -430,8 +401,7 @@ function buildTreeSkeleton() {
       orderStart,
       orderEnd,
       hueSeed,
-      swaySeed,
-      shadeSeed
+      swaySeed
     });
     branches.push(br);
     canopyBranches.push(br);
@@ -439,7 +409,7 @@ function buildTreeSkeleton() {
 
     if (depth >= 4) return;
 
-    const lateralUs = depth === 1 ? [0.32, 0.62] : depth === 2 ? [0.46] : [];
+    const lateralUs = depth === 1 ? [0.36, 0.66] : depth === 2 ? [0.46] : [];
     for (let li = 0; li < lateralUs.length; li++) {
       const lu = lateralUs[li];
       const idx = clamp(Math.round(lu * (br.points.length - 1)), 1, br.points.length - 2);
@@ -452,23 +422,23 @@ function buildTreeSkeleton() {
         horiz.normalize();
         const sideVec = V(-horiz.z * side, 0, horiz.x * side);
         lDir = lTan.clone()
-          .multiplyScalar(0.46)
-          .addScaledVector(sideVec, rand(0.68, 0.98))
-          .add(V(0, isSprawling ? rand(-0.04, 0.24) : rand(0.08, 0.36), 0))
+          .multiplyScalar(0.48)
+          .addScaledVector(sideVec, rand(0.62, 0.94))
+          .add(V(0, rand(0.14, 0.44), 0))
           .normalize();
       } else {
-        lDir = rotateDir(lTan, rand(0, TAU), rand(0.65, 1.05));
+        lDir = rotateDir(lTan, rand(0, TAU), rand(0.65, 1.0));
       }
       const lRad = lerp(rStart, rEnd, lu) * rand(0.56, 0.72);
-      const lLen = length * rand(0.66, 0.86) * (1 - lu * 0.14);
+      const lLen = length * rand(0.64, 0.84) * (1 - lu * 0.16);
       const lOrder = lerp(orderStart, orderEnd, lu);
-      const lHue = clamp(hueSeed + rand(-0.22, 0.22), 0, 1);
-      growCanopy(lOrigin, lDir, lLen, lRad, depth + 1, lOrder, lHue, swaySeed + rand(3, 9), isApex && rng() < 0.35, isSprawling && rng() < 0.55);
+      const lHue = clamp(hueSeed + rand(-0.20, 0.20), 0, 1);
+      growCanopy(lOrigin, lDir, lLen, lRad, depth + 1, lOrder, lHue, swaySeed + rand(3, 9), isApex && rng() < 0.4);
     }
 
     const tipOrigin = br.points[br.points.length - 1].clone();
     const numChildren = (depth === 1) ? (rng() < 0.55 ? 3 : 2)
-      : (depth === 2) ? (rng() < 0.38 ? 3 : 2)
+      : (depth === 2) ? (rng() < 0.40 ? 3 : 2)
       : 2;
 
     const baseAz = rand(0, TAU);
@@ -476,94 +446,89 @@ function buildTreeSkeleton() {
     for (let c = 0; c < numChildren; c++) {
       const isDominant = (c === 0);
       const pitchSpread = isDominant
-        ? rand(0.22, 0.44)
-        : rand(0.52, depth === 1 ? 0.96 : 0.86);
-      const az = baseAz + (c / numChildren) * TAU + rand(-0.44, 0.44);
+        ? rand(0.24, 0.46)
+        : rand(0.52, depth === 1 ? 0.92 : 0.84);
+      const az = baseAz + (c / numChildren) * TAU + rand(-0.42, 0.42);
       let cDir = rotateDir(endDir, az, pitchSpread);
 
+      // Push outer branches gently outward AND upward into rounded lush crown lobes
       const radOut = V(tipOrigin.x, 0, tipOrigin.z);
       if (radOut.lengthSq() > 4 && !isApex) {
         radOut.normalize();
-        const outBias = isSprawling ? 0.34 : (distR < 34 ? 0.28 : 0.14);
-        cDir.addScaledVector(radOut, outBias * (isDominant ? 0.9 : 1.2));
+        const outBias = distR < 26 ? 0.26 : (tipOrigin.y > 48 ? -0.06 : 0.10);
+        cDir.addScaledVector(radOut, outBias * (isDominant ? 0.85 : 1.15));
       }
-      cDir.y = isSprawling ? clamp(cDir.y, -0.06, 0.38) : Math.max(cDir.y + rand(0.05, isApex ? 0.24 : 0.18), 0.04);
+      cDir.y = Math.max(cDir.y + rand(0.08, isApex ? 0.28 : 0.22), 0.08);
       cDir.normalize();
 
       const cLen = length * (isDominant ? rand(0.76, 0.92) : rand(0.58, 0.76));
-      const cRad = rEnd * (isDominant ? rand(0.76, 0.88) : rand(0.54, 0.68));
+      const cRad = rEnd * (isDominant ? rand(0.76, 0.86) : rand(0.54, 0.68));
       const cHue = clamp(hueSeed + (isDominant ? rand(-0.10, 0.10) : rand(-0.24, 0.24)), 0, 1);
-      growCanopy(tipOrigin, cDir, cLen, cRad, depth + 1, orderEnd - 0.02, cHue, swaySeed + rand(2, 7), isApex && isDominant, isSprawling && isDominant);
+      growCanopy(tipOrigin, cDir, cLen, cRad, depth + 1, orderEnd - 0.02, cHue, swaySeed + rand(2, 7), isApex && isDominant);
     }
   }
 
-  // Tier 0: 8 monumental sprawling lower horizontal/diagonal arms (wide cosmic shoulders!)
-  const lowerCount = 8;
+  // Tier 0: 7 thick gnarled sweeping oak boughs (lower generous shoulders!)
+  const lowerCount = 7;
   const lowerOffset = rand(0, TAU);
   for (let i = 0; i < lowerCount; i++) {
-    const isHeroArm = (i === 0 || i === 3 || i === 6); // asymmetric grand reaching limbs!
-    const asymGap = (i === 2 ? 0.28 : (i === 5 ? -0.24 : 0)) + rand(-0.26, 0.26);
+    const asymGap = (i === 2 ? 0.22 : (i === 5 ? -0.18 : 0)) + rand(-0.24, 0.24);
     const a = lowerOffset + (i / lowerCount) * TAU + asymGap;
-    const y = rand(21.0, 27.5);
-    const u = clamp((y + 4.5) / 34, 0, 1);
+    const y = rand(21.5, 25.5);
+    const u = clamp((y + 3.5) / 30, 0, 1);
     const c = trunkCurve.getPoint(u);
-    const origin = V(c.x + Math.cos(a) * 2.8, y, c.z + Math.sin(a) * 2.8);
-    const elev = isHeroArm ? rand(0.02, 0.22) : rand(0.14, 0.36);
+    const origin = V(c.x + Math.cos(a) * 1.8, y, c.z + Math.sin(a) * 1.8);
+    const elev = rand(0.10, 0.34);
     const dir = V(Math.cos(a) * Math.cos(elev), Math.sin(elev), Math.sin(a) * Math.cos(elev));
-    growCanopy(
-      origin, dir,
-      isHeroArm ? rand(25.5, 31.5) : rand(20.5, 25.5),
-      isHeroArm ? rand(2.95, 3.85) : rand(2.35, 3.15),
-      1, 0.35 + rand(0, 0.05), rng(), rng() * 100, false, isHeroArm
-    );
+    growCanopy(origin, dir, rand(19.0, 24.5), rand(2.15, 2.75), 1, 0.36 + rand(0, 0.05), rng(), rng() * 100, false);
   }
 
-  // Tier 1: 7 bold ascending middle primary limbs framing the glowing inner jade cavity
+  // Tier 1: 7 bold ascending middle primary limbs framing the glowing inner jade heart!
   const midCount = 7;
   const midOffset = lowerOffset + TAU / 14;
   for (let i = 0; i < midCount; i++) {
     const a = midOffset + (i / midCount) * TAU + rand(-0.26, 0.26);
-    const y = rand(25.5, 29.8);
-    const u = clamp((y + 4.5) / 34, 0, 1);
+    const y = rand(24.0, 27.2);
+    const u = clamp((y + 3.5) / 30, 0, 1);
     const c = trunkCurve.getPoint(u);
-    const origin = V(c.x + Math.cos(a) * 2.4, y, c.z + Math.sin(a) * 2.4);
-    const elev = rand(0.42, 0.76);
+    const origin = V(c.x + Math.cos(a) * 1.6, y, c.z + Math.sin(a) * 1.6);
+    const elev = rand(0.48, 0.80);
     const dir = V(Math.cos(a) * Math.cos(elev), Math.sin(elev), Math.sin(a) * Math.cos(elev));
-    growCanopy(origin, dir, rand(18.5, 24.0), rand(2.25, 2.95), 1, 0.38 + rand(0, 0.05), rng(), rng() * 100, false, i % 3 === 0);
+    growCanopy(origin, dir, rand(15.5, 19.5), rand(1.85, 2.40), 1, 0.38 + rand(0, 0.05), rng(), rng() * 100, false);
   }
 
-  // Tier 2: 5 tall curving crown leaders wrapping around the backlit jade heart
+  // Tier 2: 5 tall curving crown leaders wrapping around the backlit jade mist cavity
   const upperCount = 5;
   const upperOffset = rand(0, TAU);
   for (let i = 0; i < upperCount; i++) {
-    const a = upperOffset + (i / upperCount) * TAU + rand(-0.30, 0.30);
-    const y = rand(27.5, 30.2);
+    const a = upperOffset + (i / upperCount) * TAU + rand(-0.28, 0.28);
+    const y = rand(25.5, 27.4);
     const c = trunkCurve.getPoint(0.96);
-    const origin = V(c.x + Math.cos(a) * 3.0, y, c.z + Math.sin(a) * 3.0);
-    const elev = rand(0.80, 1.12);
+    const origin = V(c.x + Math.cos(a) * 2.1, y, c.z + Math.sin(a) * 2.1);
+    const elev = rand(0.84, 1.14);
     const dir = V(Math.cos(a) * Math.cos(elev), Math.sin(elev), Math.sin(a) * Math.cos(elev));
-    growCanopy(origin, dir, rand(16.0, 20.5), rand(1.75, 2.30), 1, 0.40 + rand(0, 0.04), rng(), rng() * 100, false, false);
+    growCanopy(origin, dir, rand(14.5, 18.0), rand(1.45, 1.90), 1, 0.40 + rand(0, 0.04), rng(), rng() * 100, false);
   }
 
-  // 3 soaring arched asymmetric apex leaders crowning the center
+  // 3 soaring arched apex leaders crowning the dome asymmetrically
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * TAU + rand(-0.55, 0.55);
     const c = trunkCurve.getPoint(1.0);
-    const origin = V(c.x + Math.cos(a) * 1.6, 29.0, c.z + Math.sin(a) * 1.6);
-    const elev = rand(1.12, 1.32);
+    const origin = V(c.x + Math.cos(a) * 1.1, 26.6, c.z + Math.sin(a) * 1.1);
+    const elev = rand(1.16, 1.34);
     const dir = V(Math.cos(a) * Math.cos(elev), Math.sin(elev), Math.sin(a) * Math.cos(elev));
-    growCanopy(origin, dir, rand(16.0, 20.0), rand(1.55, 2.00), 1, 0.41, rng(), rng() * 100, true, false);
+    growCanopy(origin, dir, rand(14.5, 18.0), rand(1.30, 1.65), 1, 0.41, rng(), rng() * 100, true);
   }
 
-  // Recursive deep 3D cosmic root generator (extends forward toward camera, back into nebula, and DEEP down!)
-  function buildRootCurve(origin, dir, length, depth, isDeepTap) {
+  // Recursive massive gnarled root generator (EMERALD GREEN roots merging into cosmic nebula!)
+  function buildRootCurve(origin, dir, length, depth) {
     const segs = 6;
     const pts = [origin.clone()];
     const cur = origin.clone();
     const d = dir.clone().normalize();
     const stepLen = length / segs;
     const phase = rand(0, TAU);
-    const gnarl = rand(0.24, 0.48);
+    const gnarl = rand(0.22, 0.44);
 
     for (let k = 1; k <= segs; k++) {
       const f = k / segs;
@@ -571,28 +536,31 @@ function buildTreeSkeleton() {
       if (horiz.lengthSq() > 0.005) {
         horiz.normalize();
         const perp = V(-horiz.z, 0, horiz.x);
-        d.addScaledVector(perp, Math.sin(f * Math.PI * 2.2 + phase) * gnarl);
-        if (!isDeepTap) d.addScaledVector(horiz, depth === 1 ? 0.14 : 0.09);
+        // Strong serpentine ancient-root twist!
+        d.addScaledVector(perp, Math.sin(f * Math.PI * 2.1 + phase) * gnarl);
+        d.addScaledVector(horiz, depth === 1 ? 0.14 : 0.09);
       }
-      const pull = isDeepTap ? 0.13 : (cur.y < -28 ? 0.03 : (depth === 1 ? 0.075 : 0.095));
-      d.y += Math.sin(f * Math.PI * 2.5 + phase * 1.3) * 0.11 - pull;
-      if (!isDeepTap && cur.y < -29 && Math.hypot(cur.x, cur.z) > 24 && d.y < -0.36) d.y = lerp(d.y, -0.20, 0.5);
-      if (d.y > 0.05 && Math.hypot(cur.x, cur.z) > 12) d.y = 0.03;
+      const pull = cur.y < -18 ? 0.015 : (depth === 1 ? 0.055 : 0.075);
+      // Slight gentle up-and-down undulation like giant twisting tree roots in 3D space
+      d.y += Math.sin(f * Math.PI * 2.4 + phase * 1.3) * 0.09 - pull;
+      if (cur.y < -19 && Math.hypot(cur.x, cur.z) > 15 && d.y < -0.32) d.y = lerp(d.y, -0.18, 0.5);
+      if (d.y > 0.06 && Math.hypot(cur.x, cur.z) > 10) d.y = 0.04;
       d.normalize();
-      cur.addScaledVector(d, stepLen * rand(0.86, 1.20));
-      if (Math.hypot(cur.x, cur.z) > 12 && cur.y > -0.5) cur.y = -0.5 - rand(0.2, 1.5);
-      if (cur.y < -41.0) cur.y = lerp(cur.y, -41.0, 0.55);
+      cur.addScaledVector(d, stepLen * rand(0.88, 1.14));
+      if (Math.hypot(cur.x, cur.z) > 9 && cur.y > -0.5) cur.y = -0.5 - rand(0.2, 1.0);
+      if (cur.y < -25.0) cur.y = lerp(cur.y, -25.0, 0.55);
       pts.push(cur.clone());
     }
     return { pts, endDir: d };
   }
 
-  function growRoot(origin, dir, length, rStart, depth, orderStart, hueSeed, swaySeed, isDeepTap = false) {
-    const { pts, endDir } = buildRootCurve(origin, dir, length, depth, isDeepTap);
+  function growRoot(origin, dir, length, rStart, depth, orderStart, hueSeed, swaySeed) {
+    const { pts, endDir } = buildRootCurve(origin, dir, length, depth);
+    // Stages 3 & 4 progressive root growth!
     const orderDur = depth === 1 ? 0.18 : depth === 2 ? 0.15 : depth === 3 ? 0.13 : 0.12;
     const orderEnd = Math.min(0.68, orderStart + orderDur);
-    const rEnd = rStart * (depth === 1 ? 0.56 : depth === 2 ? 0.53 : depth === 3 ? 0.46 : 0.22);
-    const samples = depth === 1 ? 22 : depth === 2 ? 15 : depth === 3 ? 10 : 8;
+    const rEnd = rStart * (depth === 1 ? 0.56 : depth === 2 ? 0.54 : depth === 3 ? 0.46 : 0.22);
+    const samples = depth === 1 ? 22 : depth === 2 ? 15 : depth === 3 ? 11 : 9;
 
     const br = makeBranch({
       id: nextId++,
@@ -605,8 +573,7 @@ function buildTreeSkeleton() {
       orderStart,
       orderEnd,
       hueSeed,
-      swaySeed,
-      shadeSeed: rand(0.15, 0.96)
+      swaySeed
     });
     branches.push(br);
     rootBranches.push(br);
@@ -627,89 +594,118 @@ function buildTreeSkeleton() {
         const sideVec = V(-horiz.z * side, 0, horiz.x * side);
         lDir = lTan.clone()
           .multiplyScalar(0.50)
-          .addScaledVector(sideVec, rand(0.58, 0.94))
-          .add(V(0, rand(-0.34, -0.06), 0))
+          .addScaledVector(sideVec, rand(0.58, 0.92))
+          .add(V(0, rand(-0.22, -0.02), 0))
           .normalize();
       } else {
         lDir = rotateDir(lTan, rand(0, TAU), rand(0.6, 0.95));
       }
-      growRoot(lOrigin, lDir, length * rand(0.60, 0.82), lerp(rStart, rEnd, lu) * 0.62, depth + 1, lerp(orderStart, orderEnd, lu), rng(), swaySeed + rand(3, 8), isDeepTap && rng() < 0.5);
+      growRoot(lOrigin, lDir, length * rand(0.60, 0.80), lerp(rStart, rEnd, lu) * 0.62, depth + 1, lerp(orderStart, orderEnd, lu), rng(), swaySeed + rand(3, 8));
     }
 
     const tipOrigin = br.points[br.points.length - 1].clone();
-    const numChildren = (depth === 1 && rng() < 0.48) ? 3 : 2;
+    const numChildren = (depth === 1 && rng() < 0.45) ? 3 : 2;
     const baseAz = rand(0, TAU);
     for (let c = 0; c < numChildren; c++) {
       const isDom = c === 0;
-      const az = baseAz + (c / numChildren) * TAU + rand(-0.44, 0.44);
-      let cDir = rotateDir(endDir, az, isDom ? rand(0.22, 0.46) : rand(0.48, 0.86));
+      const az = baseAz + (c / numChildren) * TAU + rand(-0.42, 0.42);
+      let cDir = rotateDir(endDir, az, isDom ? rand(0.22, 0.44) : rand(0.48, 0.84));
       const radOut = V(tipOrigin.x, 0, tipOrigin.z);
-      if (radOut.lengthSq() > 4 && !isDeepTap) {
+      if (radOut.lengthSq() > 4) {
         radOut.normalize();
-        cDir.addScaledVector(radOut, 0.22);
+        cDir.addScaledVector(radOut, 0.24);
       }
-      cDir.y = Math.min(cDir.y - rand(0.05, 0.14), -0.04);
+      cDir.y = Math.min(cDir.y - rand(0.02, 0.08), -0.03);
       cDir.normalize();
       growRoot(
         tipOrigin,
         cDir,
-        length * (isDom ? rand(0.72, 0.90) : rand(0.54, 0.74)),
+        length * (isDom ? rand(0.74, 0.90) : rand(0.56, 0.74)),
         rEnd * (isDom ? 0.78 : 0.56),
         depth + 1,
         orderEnd - 0.02,
         clamp(hueSeed + rand(-0.2, 0.2), 0, 1),
-        swaySeed + rand(2, 7),
-        isDeepTap && isDom
+        swaySeed + rand(2, 7)
       );
     }
   }
 
-  // Tier 0: 14 massive gnarled buttress roots with bold foreground (+Z), background (-Z), and asymmetric reach!
-  const buttressCount = 14;
+  // Tier 0: 12 massive gnarled buttress roots emerging from flared lower trunk
+  const buttressCount = 12;
   const rootOffset = rand(0, TAU);
   for (let i = 0; i < buttressCount; i++) {
-    const a = rootOffset + (i / buttressCount) * TAU + rand(-0.24, 0.24);
-    const origin = V(Math.cos(a) * rand(2.8, 5.2), rand(0.0, 4.2), Math.sin(a) * rand(2.8, 5.2));
-    // Strong elevation diversity: shallow sweeping arms + mid plunging + dramatic foreground/back roots!
-    const dep = (i % 3 === 0) ? rand(0.46, 0.78) : rand(0.18, 0.44);
+    const a = rootOffset + (i / buttressCount) * TAU + rand(-0.22, 0.22);
+    const origin = V(Math.cos(a) * rand(1.8, 3.4), rand(0.4, 3.6), Math.sin(a) * rand(1.8, 3.4));
+    const dep = rand(0.18, 0.44);
     const dir = V(Math.cos(a) * Math.cos(dep), -Math.sin(dep), Math.sin(a) * Math.cos(dep));
-    growRoot(origin, dir, (i % 4 === 0) ? rand(21.0, 26.5) : rand(15.0, 21.5), rand(2.55, 3.75), 1, 0.05 + rand(0, 0.06), rng(), rng() * 100, false);
+    growRoot(origin, dir, rand(14.5, 19.5), rand(2.05, 2.85), 1, 0.05 + rand(0, 0.06), rng(), rng() * 100);
   }
 
-  // Tier 1: 7 deep plunging structural roots (some curving boldly forward & back into abyss!)
+  // Tier 1: 6 sprawling mid-deep structural roots
+  for (let i = 0; i < 6; i++) {
+    const a = rootOffset + TAU / 12 + (i / 6) * TAU + rand(-0.24, 0.24);
+    const origin = V(Math.cos(a) * rand(1.2, 2.4), rand(-1.8, 0.4), Math.sin(a) * rand(1.2, 2.4));
+    const dep = rand(0.48, 0.78);
+    const dir = V(Math.cos(a) * Math.cos(dep), -Math.sin(dep), Math.sin(a) * Math.cos(dep));
+    growRoot(origin, dir, rand(12.0, 15.5), rand(1.45, 2.00), 1, 0.07 + rand(0, 0.05), rng(), rng() * 100);
+  }
+
+  // Tier 2: 4 deep anchor roots anchoring the lower trunk into the emerald abyss
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU + rand(-0.4, 0.4);
+    const origin = V(Math.cos(a) * rand(0.6, 1.4), rand(-2.5, -1.0), Math.sin(a) * rand(0.6, 1.4));
+    const dep = rand(0.88, 1.18);
+    const dir = V(Math.cos(a) * Math.cos(dep), -Math.sin(dep), Math.sin(a) * Math.cos(dep));
+    growRoot(origin, dir, rand(9.0, 12.0), rand(1.15, 1.55), 1, 0.08, rng(), rng() * 100);
+  }
+
+  // Refinement pass: appended after the original generation, so the base tree keeps its seed layout
+  const around = (a, e) => V(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e));
+
+  // Great boughs: [azimuth, height, elevation, length, radius]. Uneven on purpose.
+  [[0.10,19.5,0.05,31,3.1], [3.05,22.5,0.12,28,2.9], [0.75,24,0.38,25,2.4],
+   [3.75,18,-0.02,24,2.3], [1.65,23,0.22,23,2.2], [4.70,25,0.30,22,2.1]].forEach(([a,y,e,len,r]) => {
+    const c = trunkCurve.getPoint((y + 3.5) / 30);
+    growCanopy(V(c.x + Math.cos(a) * 2.5, y, c.z + Math.sin(a) * 2.5), around(a, e), len, r, 1, 0.37, rng(), rng() * 100);
+  });
+
+  // Braided trunk strands that peel away into the crown
   for (let i = 0; i < 7; i++) {
-    const a = rootOffset + TAU / 14 + (i / 7) * TAU + rand(-0.26, 0.26);
-    const origin = V(Math.cos(a) * rand(1.8, 3.6), rand(-2.5, 0.5), Math.sin(a) * rand(1.8, 3.6));
-    const dep = rand(0.62, 1.02);
-    const dir = V(Math.cos(a) * Math.cos(dep), -Math.sin(dep), Math.sin(a) * Math.cos(dep));
-    growRoot(origin, dir, rand(14.5, 20.5), rand(1.85, 2.65), 1, 0.07 + rand(0, 0.05), rng(), rng() * 100, i % 2 === 0);
+    const a0 = (i / 7) * TAU + rand(-0.3, 0.3), turn = (i % 3 === 0 ? -1 : 1) * rand(2.2, 3.4);
+    const pts = [];
+    for (let k = 0; k <= 14; k++) {
+      const u = k / 14, c = trunkCurve.getPoint(u);
+      const r = trunkRadiusAt(u) * (1.08 + 0.22 * Math.sin(u * 9 + i * 2)) + Math.pow(u, 4) * 5;
+      const a = a0 + u * turn;
+      pts.push(V(c.x + Math.cos(a) * r, c.y + Math.pow(u, 3) * 5, c.z + Math.sin(a) * r));
+    }
+    const br = makeBranch({ id: nextId++, region: 'trunk', depth: 0, ctrlPts: pts, samples: 44,
+      rStart: rand(1.2, 1.7), rEnd: rand(0.55, 0.85), orderStart: 0.09, orderEnd: 0.40, hueSeed: rng() });
+    branches.push(br);
+    trunkRibs.push(br);
   }
 
-  // Tier 2: 5 steep cosmic anchor taproots plunging deep into emerald clouds (y -> -40!)
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * TAU + rand(-0.4, 0.4);
-    const origin = V(Math.cos(a) * rand(0.8, 2.2), rand(-3.5, -1.5), Math.sin(a) * rand(0.8, 2.2));
-    const dep = rand(1.06, 1.34);
-    const dir = V(Math.cos(a) * Math.cos(dep), -Math.sin(dep), Math.sin(a) * Math.cos(dep));
-    growRoot(origin, dir, rand(13.0, 17.5), rand(1.45, 2.05), 1, 0.08, rng(), rng() * 100, true);
-  }
+  // Deep roots toward and away from the camera: [azimuth, dip, length, radius]
+  [[1.45,0.20,27,2.9], [4.75,0.14,29,2.6], [0.95,0.55,22,2.1], [2.20,0.38,24,2.2], [5.35,0.62,19,1.8]].forEach(([a,d,len,r]) => {
+    growRoot(V(Math.cos(a) * 2.6, rand(-1, 2), Math.sin(a) * 2.6), around(a, -d), len, r, 1, 0.07, rng(), rng() * 100);
+  });
 
   // Continuous Master Timeline strands flowing Root -> Trunk -> Canopy
   const masterTimelines = [];
-  for (let i = 0; i < 76; i++) {
+  for (let i = 0; i < 64; i++) {
     const pr = primaryRoots[i % primaryRoots.length];
     const pc = primaryCanopy[i % primaryCanopy.length];
     const rib = trunkRibs[i % trunkRibs.length];
     const pts = [];
     for (let k = Math.min(pr.points.length - 1, Math.round((pr.points.length - 1) * rand(0.65, 1.0))); k >= 2; k -= 3) {
-      pts.push(pr.points[k].clone().add(V(rand(-0.7, 0.7), rand(-0.4, 0.4), rand(-0.7, 0.7))));
+      pts.push(pr.points[k].clone().add(V(rand(-0.5, 0.5), rand(-0.3, 0.3), rand(-0.5, 0.5))));
     }
     for (let k = 1; k < rib.points.length - 1; k += 5) {
-      pts.push(rib.points[k].clone().add(V(rand(-0.7, 0.7), 0, rand(-0.7, 0.7))));
+      pts.push(rib.points[k].clone().add(V(rand(-0.45, 0.45), 0, rand(-0.45, 0.45))));
     }
-    const maxK = Math.min(pc.points.length - 1, Math.round((pc.points.length - 1) * rand(0.75, 1.0)));
+    const maxK = Math.min(pc.points.length - 1, Math.round((pc.points.length - 1) * rand(0.72, 1.0)));
     for (let k = 2; k <= maxK; k += 3) {
-      pts.push(pc.points[k].clone().add(V(rand(-0.7, 0.7), rand(-0.55, 0.55), rand(-0.7, 0.7))));
+      pts.push(pc.points[k].clone().add(V(rand(-0.55, 0.55), rand(-0.45, 0.45), rand(-0.55, 0.55))));
     }
     masterTimelines.push(makeBranch({
       id: nextId++,
@@ -717,183 +713,71 @@ function buildTreeSkeleton() {
       depth: 0,
       ctrlPts: pts,
       samples: 44,
-      rStart: rand(0.28, 0.62),
-      rEnd: rand(0.22, 0.50),
+      rStart: rand(0.22, 0.50),
+      rEnd: rand(0.20, 0.44),
       orderStart: 0.14,
       orderEnd: 0.72,
       hueSeed: rng()
     }));
   }
 
-  // Interconnected cosmic timeline pathways reconnecting separated limbs across the crown & roots!
+  // Interconnected timeline crossover bridges
   const bridges = [];
-  const structuralBridges = [];
-  function addBridgesFromPool(pool, count, maxDist, minDist, rRange, lift, isCanopy) {
+  function addBridgesFromPool(pool, count, maxDist, minDist, rRange, lift) {
     const eligible = pool.filter(br => br.depth <= 2);
     if (eligible.length < 2) return;
     let added = 0, tries = 0;
-    while (added < count && tries < count * 45) {
+    while (added < count && tries < count * 40) {
       tries++;
       const a = eligible[Math.floor(rng() * eligible.length)];
       const b = eligible[Math.floor(rng() * eligible.length)];
       if (a.id === b.id) continue;
-      const ua = rand(0.26, 0.90), ub = rand(0.26, 0.90);
+      const ua = rand(0.28, 0.88), ub = rand(0.28, 0.88);
       const ia = Math.min(a.points.length - 1, Math.round(ua * (a.points.length - 1)));
       const ib = Math.min(b.points.length - 1, Math.round(ub * (b.points.length - 1)));
       const pa = a.points[ia], pb = b.points[ib];
       const dist = pa.distanceTo(pb);
       if (dist < minDist || dist > maxDist) continue;
       const mid = pa.clone().lerp(pb, 0.5);
-      mid.add(V(rand(-3.2, 3.2), lift + rand(-1.8, 2.6), rand(-3.2, 3.2)));
-      const m1 = pa.clone().lerp(mid, 0.55).addScaledVector(a.T[ia], rand(1.0, 3.2));
-      const m2 = pb.clone().lerp(mid, 0.55).addScaledVector(b.T[ib], rand(-3.2, -1.0));
-      const isThickArc = isCanopy && added < 48;
-      const r0 = isThickArc ? rand(0.42, 0.85) : rand(rRange[0], rRange[1]);
-      const br = makeBranch({
+      mid.add(V(rand(-1.8, 1.8), lift + rand(-1.0, 1.6), rand(-1.8, 1.8)));
+      const m1 = pa.clone().lerp(mid, 0.55).addScaledVector(a.T[ia], rand(0.8, 2.2));
+      const m2 = pb.clone().lerp(mid, 0.55).addScaledVector(b.T[ib], rand(-2.2, -0.8));
+      bridges.push(makeBranch({
         id: nextId++,
-        region: isCanopy ? 'canopy' : 'root',
-        depth: isThickArc ? 2 : 3,
+        region: 'bridge',
+        depth: 2,
         ctrlPts: [pa.clone(), m1, mid, m2, pb.clone()],
         samples: 14,
-        rStart: r0,
-        rEnd: r0 * rand(0.65, 1.0),
+        rStart: rand(rRange[0], rRange[1]),
+        rEnd: rand(rRange[0], rRange[1]),
         orderStart: Math.min(a.orderEnd, b.orderEnd) - 0.04,
         orderEnd: Math.max(a.orderEnd, b.orderEnd) + 0.06,
-        hueSeed: (a.hueSeed + b.hueSeed) * 0.5,
-        shadeSeed: rand(0.25, 0.95),
-        isConnector: true
-      });
-      bridges.push(br);
-      if (isThickArc) structuralBridges.push(br);
+        hueSeed: (a.hueSeed + b.hueSeed) * 0.5
+      }));
       added++;
     }
   }
-  addBridgesFromPool(canopyBranches, 230, 32.0, 5.0, [0.12, 0.30], 1.8, true);
-  addBridgesFromPool(rootBranches, 110, 26.0, 4.2, [0.12, 0.28], -1.0, false);
+  addBridgesFromPool(canopyBranches, 110, 19.0, 4.0, [0.10, 0.24], 1.3);
+  addBridgesFromPool(rootBranches, 65, 16.5, 3.6, [0.10, 0.22], -0.7);
 
-  // Far-reaching outer timeline tendrils peeling off selected branches into distant cosmic clouds!
-  const extenders = [];
-  const realmAnchors = [];
-  const outerCanopy = canopyBranches.filter(br => br.depth === 3 || br.depth === 4);
-  for (let i = 0; i < 42 && outerCanopy.length > 0; i++) {
-    const src = outerCanopy[Math.floor(rng() * outerCanopy.length)];
-    const p0 = src.points[src.points.length - 1].clone();
-    const rad = V(p0.x, 0, p0.z);
-    if (rad.lengthSq() < 280) continue; // only outer rim!
-    rad.normalize();
-    const dir = src.T[src.T.length - 1].clone().lerp(rad, 0.65).normalize();
-    dir.y = clamp(dir.y * 0.5 + rand(-0.18, 0.26), -0.22, 0.42);
-    dir.normalize();
-    const pts = [p0.clone()];
-    const cur = p0.clone();
-    const len = rand(18, 36);
-    for (let s = 1; s <= 5; s++) {
-      const f = s / 5;
-      dir.x += Math.sin(f * 4.2 + i) * 0.20;
-      dir.z += Math.cos(f * 3.8 + i * 1.4) * 0.20;
-      dir.y += Math.sin(f * 3.1 + i * 0.7) * 0.14;
-      dir.normalize();
-      cur.addScaledVector(dir, len / 5);
-      pts.push(cur.clone());
-    }
-    const br = makeBranch({
-      id: nextId++,
-      region: 'canopy',
-      depth: 4,
-      ctrlPts: pts,
-      samples: 14,
-      rStart: rand(0.14, 0.26),
-      rEnd: 0.05,
-      orderStart: clamp(src.orderEnd - 0.03, 0.72, 0.90),
-      orderEnd: 1.0,
-      hueSeed: src.hueSeed,
-      shadeSeed: rand(0.45, 0.95),
-      isConnector: true
-    });
-    extenders.push(br);
-    if (realmAnchors.length < 7 && i % 5 === 0) {
-      realmAnchors.push({ pos: cur.clone(), order: 0.86, hue: src.hueSeed });
-    }
-  }
-  const outerRoots = rootBranches.filter(br => br.depth === 3 || br.depth === 4);
-  for (let i = 0; i < 24 && outerRoots.length > 0; i++) {
-    const src = outerRoots[Math.floor(rng() * outerRoots.length)];
-    const p0 = src.points[src.points.length - 1].clone();
-    const rad = V(p0.x, 0, p0.z);
-    if (rad.lengthSq() < 220) continue;
-    rad.normalize();
-    const dir = src.T[src.T.length - 1].clone().lerp(rad, 0.55).normalize();
-    dir.y = clamp(dir.y - 0.15, -0.65, -0.05);
-    dir.normalize();
-    const pts = [p0.clone()];
-    const cur = p0.clone();
-    const len = rand(14, 28);
-    for (let s = 1; s <= 4; s++) {
-      dir.x += Math.sin(s * 1.4 + i) * 0.22;
-      dir.z += Math.cos(s * 1.2 + i) * 0.22;
-      dir.normalize();
-      cur.addScaledVector(dir, len / 4);
-      pts.push(cur.clone());
-    }
-    extenders.push(makeBranch({
-      id: nextId++,
-      region: 'root',
-      depth: 4,
-      ctrlPts: pts,
-      samples: 11,
-      rStart: rand(0.14, 0.25),
-      rEnd: 0.05,
-      orderStart: clamp(src.orderEnd - 0.03, 0.50, 0.72),
-      orderEnd: 0.90,
-      hueSeed: src.hueSeed,
-      shadeSeed: rand(0.45, 0.95),
-      isConnector: true
-    }));
-  }
-
-  // Subtle distant branching cosmic echoes suspended deep in the far nebula (multidimensional depth!)
-  const distantEchoes = [];
-  const echoSpecs = [
-    { pos: V(-122, 16, -125), scale: 0.85, hue: 0.65 },
-    { pos: V(130, 26, -145),  scale: 0.92, hue: 0.45 },
-    { pos: V(-88, 62, -160),  scale: 0.72, hue: 0.78 },
-    { pos: V(95, -24, -130),  scale: 0.68, hue: 0.30 },
-    { pos: V(-14, 72, -175),  scale: 0.76, hue: 0.60 }
-  ];
-  for (const es of echoSpecs) {
-    const baseDir = V(rand(-0.35, 0.35), rand(0.75, 1.0), rand(-0.2, 0.2)).normalize();
-    const spawnEcho = (orig, d, len, r, dep) => {
-      const pts = [orig.clone()];
-      const cur = orig.clone();
-      const dd = d.clone();
-      for (let s = 1; s <= 4; s++) {
-        dd.x += rand(-0.25, 0.25); dd.y += rand(-0.1, 0.22); dd.z += rand(-0.2, 0.2); dd.normalize();
-        cur.addScaledVector(dd, len / 4);
-        pts.push(cur.clone());
+  // Far-reaching timeline tendrils, grown outward from real branch tips (filament-only)
+  [[canopyBranches, 130, 1], [rootBranches, 60, -1]].forEach(([pool, n, sign]) => {
+    const tips = pool.filter(b => b.depth >= 3);
+    for (let i = 0; i < n; i++) {
+      const b = tips[Math.floor(rng() * tips.length)];
+      const p = b.points[b.points.length - 1], t = b.T[b.T.length - 1];
+      const out = V(p.x, 0, p.z).normalize().multiplyScalar(0.7).add(t).normalize();
+      const len = rand(5, 15), pts = [p.clone()];
+      for (let k = 1; k <= 4; k++) {
+        const q = p.clone().addScaledVector(out, len * k / 4);
+        q.x += rand(-1.4, 1.4); q.z += rand(-1.4, 1.4);
+        q.y += sign * k * k * rand(0.05, 0.25) + rand(-0.9, 0.9);
+        pts.push(q);
       }
-      distantEchoes.push(makeBranch({
-        id: nextId++,
-        region: dep === 0 ? 'trunk' : 'canopy',
-        depth: dep + 2,
-        ctrlPts: pts,
-        samples: 9,
-        rStart: r,
-        rEnd: r * 0.45,
-        orderStart: 0.65,
-        orderEnd: 0.96,
-        hueSeed: es.hue,
-        shadeSeed: 0.35,
-        isDistant: true
-      }));
-      if (dep < 2) {
-        const forks = dep === 0 ? 3 : 2;
-        for (let k = 0; k < forks; k++) {
-          spawnEcho(cur, rotateDir(dd, rand(0, TAU), rand(0.35, 0.85)), len * 0.72, r * 0.62, dep + 1);
-        }
-      }
-    };
-    spawnEcho(es.pos, baseDir, 22 * es.scale, 1.6 * es.scale, 0);
-  }
+      bridges.push(makeBranch({ id: nextId++, region: 'bridge', depth: 2, ctrlPts: pts, samples: 14,
+        rStart: 0.14, rEnd: 0.02, orderStart: b.orderEnd - 0.03, orderEnd: Math.min(0.995, b.orderEnd + 0.09), hueSeed: b.hueSeed }));
+    }
+  });
 
   let minY = Infinity, maxY = -Infinity, maxR = 0, canopyMaxR = 0, rootMaxR = 0;
   for (const br of branches) {
@@ -916,10 +800,6 @@ function buildTreeSkeleton() {
     primaryRoots,
     masterTimelines,
     bridges,
-    structuralBridges,
-    extenders,
-    distantEchoes,
-    realmAnchors,
     bounds: { minY, maxY, maxR, canopyMaxR, rootMaxR }
   };
 }
@@ -929,7 +809,8 @@ window.__treeBounds = tree.bounds;
 const centerY = (tree.bounds.minY + tree.bounds.maxY) * 0.5;
 const fullHeight = tree.bounds.maxY - tree.bounds.minY;
 const fullWidth = Math.max(tree.bounds.canopyMaxR, tree.bounds.rootMaxR) * 2;
-const heroDist = Math.max(198, fullHeight * 1.62, fullWidth * 1.15);
+const TREE_SCALE = 1.22; // uniform scale of the entire tree
+const heroDist = Math.max(138, fullHeight * 1.48, fullWidth * 1.05) * TREE_SCALE;
 
 // ---------------------------------------------------------------------------
 // 3. LOKI SEASON 2 YGGDRASIL COLOR PALETTE (True Emerald, Deep Navy-Violet, Soft Lavender)
@@ -1034,7 +915,8 @@ const uni = {
   uCamPos: { value: V(0, 20, 140) },
   uCamRight: { value: V(1, 0, 0) },
   uCamUp: { value: V(0, 1, 0) },
-  uAspect: { value: 16 / 9 }
+  uAspect: { value: 16 / 9 },
+  uFogStart: { value: 165 }
 };
 
 // Continuous smooth spatial displacement field so parent-child joints stay 100% LOCKED (zero tearing!)
@@ -1063,107 +945,100 @@ vec3 treeSway(vec3 p, float t, float regionCode, float seed) {
 
 // Atmospheric depth fog blending toward moody dark emerald-navy cosmic haze
 const FOG_GLSL = `
+uniform float uFogStart;
 vec3 applyCosmicFog(vec3 col, float dist, float y) {
-  float fog = clamp((dist - 120.0) / 145.0, 0.0, 0.58);
+  float fog = clamp((dist - uFogStart) / 220.0, 0.0, 0.40);
   vec3 haze = mix(vec3(0.002, 0.013, 0.010), vec3(0.003, 0.008, 0.022), smoothstep(12.0, 56.0, y));
   return mix(col, haze, fog);
 }
 `;
 
 // ---------------------------------------------------------------------------
-// 5. LAYER A: FULL-SCREEN PROCEDURAL COSMIC NEBULA BACKDROP (Never pure black!)
+// 5. COSMIC BACKDROP: tileable noise texture + view-direction nebula
 // ---------------------------------------------------------------------------
+
+// One seamless noise texture shared by the sky and every cloud. R: billows, G: warp, B: fine detail
+const noiseTex = (() => {
+  const S = 512, data = new Uint8Array(S * S * 4), r = mulberry32(4242);
+  const fbm = (base, octaves) => {
+    const out = new Float32Array(S * S);
+    for (let o = 0, amp = 0.5, n = base; o < octaves; o++, amp *= 0.55, n *= 2) {
+      const g = Float32Array.from({ length: n * n }, () => r());
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+        const fx = x / S * n, fy = y / S * n, ix = fx | 0, iy = fy | 0;
+        const u = ss(0, 1, fx - ix), v = ss(0, 1, fy - iy), x1 = (ix + 1) % n, y1 = (iy + 1) % n;
+        out[y * S + x] += amp * lerp(lerp(g[iy * n + ix], g[iy * n + x1], u), lerp(g[y1 * n + ix], g[y1 * n + x1], u), v);
+      }
+    }
+    let lo = 1e9, hi = -1e9;
+    for (const v of out) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    return out.map(v => (v - lo) / (hi - lo));
+  };
+  [fbm(4, 7), fbm(4, 6), fbm(16, 5)].forEach((ch, c) => ch.forEach((v, i) => { data[i * 4 + c] = v * 255; }));
+  const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+})();
+
+const cloudTime = { value: 0 }; // wall clock: the sky keeps living after the 40 s timeline ends
+const skyCam = { value: new THREE.Matrix4() }, skyProj = { value: new THREE.Matrix4() };
+
 const bgScene = new THREE.Scene();
 const bgCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 const bgMat = new THREE.ShaderMaterial({
-  uniforms: uni,
-  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-  fragmentShader: `
-    uniform float uTime, uNebulaGather, uCoreSpark, uTreeLight, uAspect;
-    uniform vec3 uCamRight, uCamUp;
-    varying vec2 vUv;
-
-    float hash(vec2 p) {
-      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-    }
-    float vnoise(vec2 p) {
-      vec2 i = floor(p), f = fract(p);
-      f = f * f * (3.0 - 2.0 * f);
-      return mix(
-        mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
-        f.y
-      );
-    }
-    float fbm(vec2 p) {
-      float s = 0.0, a = 0.5;
-      mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-      for (int i = 0; i < 5; i++) {
-        s += a * vnoise(p);
-        p = rot * p * 2.02 + vec2(1.7, 9.2);
-        a *= 0.5;
-      }
-      return s;
-    }
-
+  uniforms: { tNoise: { value: noiseTex }, uClock: cloudTime, uTreeLight: uni.uTreeLight,
+    uNebulaGather: uni.uNebulaGather, uCoreSpark: uni.uCoreSpark, uCamWorld: skyCam, uProjInv: skyProj },
+  vertexShader: `
+    uniform mat4 uCamWorld, uProjInv;
+    varying vec3 vDir;
     void main() {
-      vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
-      float t = uTime * 0.018;
-      // Gentle camera-direction parallax across the vast cosmic dimension
-      vec2 par = vec2(uCamRight.z, -uCamUp.z) * 0.25;
-      vec2 uv = p * 2.1 + par;
-
-      // Domain-warped cosmic nebula formations
-      vec2 q = vec2(fbm(uv + vec2(t, -t * 0.6)), fbm(uv + vec2(5.2 - t * 0.4, 1.3 + t * 0.5)));
-      vec2 r = vec2(fbm(uv + 2.4 * q + vec2(1.7 + t * 0.7, 9.2)), fbm(uv + 2.4 * q + vec2(8.3, 2.8 - t * 0.5)));
-      float cloud1 = fbm(uv + 2.1 * r);
-      float cloud2 = fbm(uv * 1.45 - 1.5 * q + vec2(3.1, 4.7));
-
-      // Multi-layer cosmic dust rift (subtle diagonal blue-violet nebula band across upper cosmos!)
-      float riftBand = exp(-pow((p.y - 0.18 - p.x * 0.24) * 2.1, 2.0));
-      float vGrad = smoothstep(-0.52, 0.65, p.y);
-      vec3 abyssBase = mix(vec3(0.0022, 0.0110, 0.0088), vec3(0.0025, 0.0074, 0.0172), vGrad);
-      vec3 emerCloud = vec3(0.0056, 0.0360, 0.0220) * pow(cloud1, 1.46);
-      vec3 tealCloud = vec3(0.0044, 0.0255, 0.0330) * pow(cloud2, 1.72);
-      vec3 navyCloud = vec3(0.0062, 0.0135, 0.0440) * pow(cloud1 * 0.55 + cloud2 * 0.55, 1.85) * vGrad;
-      vec3 violetRift = vec3(0.0105, 0.0065, 0.0285) * pow(cloud2, 1.65) * riftBand * vGrad;
-      float troughs = smoothstep(0.18, 0.72, cloud1);
-
-      float gather = 0.28 + 0.72 * uNebulaGather;
-      vec3 col = abyssBase + (emerCloud * 1.28 + tealCloud * 0.92 + navyCloud * 1.18 + violetRift * 1.15) * gather * (0.46 + 0.78 * troughs);
-
-      // Dramatic illumination cast outward by the living emerald trunk heart onto nearby clouds!
-      float dHeart = length((p - vec2(0.0, -0.06)) * vec2(1.06, 1.26));
-      float dCrown = length((p - vec2(0.0, 0.14)) * vec2(0.95, 1.22));
-      float trunkGlow = exp(-dHeart * dHeart * 7.2) * (0.24 + 0.76 * uCoreSpark);
-      float crownHaze = exp(-dCrown * dCrown * 5.8) * uTreeLight;
-      // Warm emerald mist illuminated by trunk & roots
-      col += vec3(0.012, 0.072, 0.030) * trunkGlow * (0.45 + 0.95 * cloud1);
-      // Soft focused pale jade-teal celestial mist behind inner crown cavity
-      col += vec3(0.017, 0.065, 0.056) * crownHaze * (0.45 + 0.85 * cloud2);
-      // Moody cosmic violet-blue atmosphere behind outer canopy dome
-      float dOuter = length((p - vec2(0.0, 0.16)) * vec2(0.68, 0.96));
-      col += vec3(0.012, 0.009, 0.038) * exp(-dOuter * dOuter * 3.0) * uTreeLight * smoothstep(0.26, 0.78, cloud1);
-
-      // Deep dark chiaroscuro framing banks along left/right/lower corners (still retains subtle teal-emerald texture)
-      float cornerDark = smoothstep(0.34, 1.02, length(p * vec2(0.88, 1.04))) * (0.45 + 0.50 * cloud2);
-      col *= (1.0 - cornerDark * 0.56);
-
-      // Multi-depth distant stars (dense faint dusty stars + rare crisp brighter tinted stars)
-      vec2 sg = vUv * vec2(220.0 * uAspect, 220.0);
-      vec2 si = floor(sg), sf = fract(sg) - 0.5;
-      float sr = hash(si);
-      if (sr > 0.989) {
-        float d = length(sf - vec2(hash(si + 3.1) - 0.5, hash(si + 7.7) - 0.5) * 0.52);
-        float twinkle = 0.62 + 0.38 * sin(uTime * (0.9 + sr * 3.2) + sr * 90.0);
-        float vis = (1.0 - smoothstep(0.42, 0.80, cloud1)) * gather;
-        float mag = smoothstep(0.989, 0.9992, sr);
-        col += mix(vec3(0.42, 0.82, 0.66), vec3(0.62, 0.68, 0.98), hash(si + 1.9)) * exp(-d * d * (95.0 - mag * 35.0)) * twinkle * vis * (0.14 + 0.42 * mag);
-      }
-
-      gl_FragColor = vec4(col, 1.0);
+      vec4 v = uProjInv * vec4(position.xy, 1.0, 1.0);
+      vDir = mat3(uCamWorld) * (v.xyz / v.w);
+      gl_Position = vec4(position.xy, 0.0, 1.0);
+    }`,
+  fragmentShader: `
+    uniform sampler2D tNoise;
+    uniform float uClock, uTreeLight, uNebulaGather, uCoreSpark;
+    varying vec3 vDir;
+    // triplanar lookup on the view direction: no seams, no pole pinching
+    vec3 sky(vec3 d, float s, vec2 o) {
+      vec3 w = d * d;
+      return texture2D(tNoise, d.yz * s + o).rgb * w.x + texture2D(tNoise, d.zx * s + o + 0.31).rgb * w.y
+           + texture2D(tNoise, d.xy * s + o + 0.67).rgb * w.z;
     }
-  `,
+    void main() {
+      vec3 d = normalize(vDir);
+      float t = uClock * 0.0022;
+      vec3 warp = sky(d, 0.55, vec2(t, -t * 0.6)) - 0.5;
+      vec3 dw = normalize(d + warp * 0.28);
+      float big = sky(dw, 0.8, vec2(-t * 0.5, t)).r;
+      float mid = sky(dw, 1.7, warp.xy * 0.2 + vec2(t)).r;
+      float fine = sky(dw, 1.3, warp.yx * 0.3).b;
+      float grain = sky(dw, 3.1, warp.xy * 0.25).b;
+      float h = smoothstep(-0.28, 0.30, d.y);
+      vec3 col = mix(vec3(0.001, 0.009, 0.008), vec3(0.002, 0.006, 0.022), h);
+      vec3 cloudA = mix(vec3(0.003, 0.085, 0.048), vec3(0.012, 0.050, 0.200), h);
+      vec3 cloudB = mix(vec3(0.004, 0.070, 0.085), vec3(0.075, 0.022, 0.170), h);
+      float a = smoothstep(0.44, 0.76, big * 0.66 + fine * 0.24 + grain * 0.10);
+      float b = smoothstep(0.45, 0.85, mid * 0.75 + fine * 0.25);
+      col += (cloudA * a + cloudB * b * (1.0 - a * 0.5)) * (0.35 + 0.65 * uNebulaGather);
+      col *= (0.16 + 1.08 * smoothstep(0.30, 0.66, mid)) * (0.75 + 0.5 * grain); // dark rifts between cloud masses
+      // light thrown out by the tree: emerald around the trunk, cyan behind the crown
+      vec3 f = normalize(vec3(0.0, 0.0, 0.0) - cameraPosition + vec3(0.0, 18.0, 0.0));
+      vec3 c = normalize(vec3(0.0, 46.0, 0.0) - cameraPosition);
+      col += vec3(0.008, 0.095, 0.045) * pow(max(dot(d, f), 0.0), 40.0) * (0.35 + big) * uCoreSpark;
+      col += vec3(0.020, 0.105, 0.130) * pow(max(dot(d, c), 0.0), 55.0) * (0.30 + mid) * uTreeLight;
+      // sparse stars, hidden by dense cloud
+      vec3 cell = floor(d * 260.0);
+      float sr = fract(sin(dot(cell, vec3(12.99, 78.23, 37.72))) * 43758.55);
+      col += vec3(0.30, 0.48, 0.62) * step(0.9965, sr) * (1.0 - a) * (0.5 + 0.5 * sin(uClock * 1.3 + sr * 900.0)) * 0.3
+             * (1.0 - smoothstep(0.1, 0.45, length(fract(d * 260.0) - 0.5)));
+      gl_FragColor = vec4(col, 1.0);
+    }`,
   depthWrite: false,
   depthTest: false
 });
@@ -1176,27 +1051,25 @@ function buildDarkOrganicCores() {
   const pos = [], norm = [], col = [], meta = []; // meta: (uAlong, alphaFade, order, regionCode)
   const radSegs = { 0: 12, 1: 10, 2: 7, 3: 5, 4: 4 };
 
-  const coreList = tree.branches.concat(tree.structuralBridges);
-  for (const br of coreList) {
+  for (const br of tree.branches) {
     if (br.region === 'bridge') continue;
-    const sides = br.isConnector ? 5 : (radSegs[br.depth] ?? 4);
+    const sides = radSegs[br.depth] ?? 4;
     const pts = br.points;
     const regCode = br.region === 'trunk' ? 0 : (br.region === 'root' ? 2 : 1);
-    const radMult = br.isCoreSpine ? 0.64 : br.region === 'trunk' ? 0.66 : (br.depth === 1 ? 0.70 : (br.depth === 2 ? 0.64 : (br.depth === 3 ? 0.54 : 0.42)));
+    const radMult = br.isCoreSpine ? 0.58 : br.region === 'trunk' ? 0.62 : (br.depth === 1 ? 0.68 : (br.depth === 2 ? 0.62 : (br.depth === 3 ? 0.54 : 0.42)));
 
     const rings = [];
     for (let i = 0; i < pts.length; i++) {
       const u = i / (pts.length - 1);
       // Smoothly taper outer twigs all the way to a delicate point (ZERO blunt chopped cylinders!)
-      const tipTaper = br.depth >= 4 ? (1.0 - u * 0.86) : (br.depth === 3 ? (1.0 - u * 0.35) : (br.isConnector ? Math.sin(u * Math.PI) * 0.65 + 0.35 : 1.0));
+      const tipTaper = br.depth >= 4 ? (1.0 - u * 0.86) : (br.depth === 3 ? (1.0 - u * 0.35) : 1.0);
       const r = Math.max(0.03, lerp(br.rStart, br.rEnd, u) * radMult * tipTaper);
-      const tipFade = br.depth >= 4 ? ss(1.0, 0.15, u) * 0.78 : (br.depth === 3 ? ss(1.0, 0.45, u) * 0.90 + 0.10 : (br.isConnector ? Math.sin(u * Math.PI) * 0.85 : 1.0));
+      const tipFade = br.depth >= 4 ? ss(1.0, 0.15, u) * 0.78 : (br.depth === 3 ? ss(1.0, 0.45, u) * 0.90 + 0.10 : 1.0);
       const p = pts[i], nrm = br.N[i], bin = br.B[i];
       const ord = lerp(br.orderStart, br.orderEnd, u);
       const baseC = sampleColor(br.region, p, br.hueSeed, br.isCoreSpine);
-      // Rich branch-by-branch contrast: some boughs stay dark solid silhouettes, others shimmer!
-      const shadeContrast = 0.55 + 0.78 * (br.shadeSeed ?? 0.5);
-      const [cr, cg, cb] = toLinearRGB(baseC.clone().multiplyScalar((br.region === 'root' ? 0.17 : (br.region === 'trunk' ? 0.21 : 0.16)) * shadeContrast));
+      // Deep shadowed organic bark/core tinted softly by region
+      const [cr, cg, cb] = toLinearRGB(baseC.clone().multiplyScalar(br.region === 'root' ? 0.18 : (br.region === 'trunk' ? 0.22 : 0.17)));
       const ring = [];
       for (let s = 0; s <= sides; s++) {
         const a = (s / sides) * TAU;
@@ -1373,7 +1246,7 @@ function buildVolumetricGlowCores() {
         float veins = pow(v1 * 0.58 + v2 * 0.42, 2.6);
         float pulse = 0.8 + 0.35 * sin(vU * 10.0 - uTime * 1.35);
         vec3 c = vColor * (0.65 + 1.25 * veins) * pulse;
-        float a = show * vAlpha * falloff * (0.18 + 0.95 * veins);
+        float a = show * vAlpha * falloff * (0.06 + 0.78 * veins);
         if (a < 0.002) discard;
         gl_FragColor = vec4(c * a, 1.0);
       }
@@ -1452,30 +1325,27 @@ function buildFilamentsAndParticles() {
     }
   }
 
-  // Batched luminous strands wrapping every branch's exact local Bishop frame (+ structural contrast!)
+  // Batched luminous strands wrapping every branch's exact local Bishop frame
   for (const br of tree.branches) {
-    const contrast = 0.55 + 0.85 * (br.shadeSeed ?? 0.6);
     if (br.isCoreSpine) {
-      addBundle(br, 120, 2, 0.94, 0.088);
+      addBundle(br, 100, 2, 0.92, 0.088);
     } else if (br.region === 'trunk') {
-      addBundle(br, 14, 2, 1.05, 0.072 * contrast);
+      addBundle(br, 16, 2, 1.05, 0.085);
     } else if (br.region === 'canopy') {
-      if (br.depth === 1)      addBundle(br, 18, 2, 1.06, 0.130 * contrast);
-      else if (br.depth === 2) addBundle(br, 9,  2, 1.10, 0.175 * contrast);
-      else if (br.depth === 3) addBundle(br, 4,  2, 1.14, 0.245 * contrast);
-      else                     addBundle(br, 3,  2, 1.18, 0.320 * contrast);
+      if (br.depth === 1)      addBundle(br, 18, 2, 1.06, 0.138);
+      else if (br.depth === 2) addBundle(br, 9,  2, 1.10, 0.185);
+      else if (br.depth === 3) addBundle(br, 5,  1, 1.14, 0.255);
+      else                     addBundle(br, 3,  1, 1.20, 0.340);
     } else if (br.region === 'root') {
-      if (br.depth === 1)      addBundle(br, 16, 2, 1.06, 0.132 * contrast);
-      else if (br.depth === 2) addBundle(br, 8,  2, 1.10, 0.165 * contrast);
-      else if (br.depth === 3) addBundle(br, 4,  2, 1.14, 0.195 * contrast);
-      else                     addBundle(br, 3,  2, 1.18, 0.220 * contrast);
+      if (br.depth === 1)      addBundle(br, 16, 2, 1.06, 0.135);
+      else if (br.depth === 2) addBundle(br, 8,  2, 1.10, 0.165);
+      else if (br.depth === 3) addBundle(br, 4,  1, 1.14, 0.195);
+      else                     addBundle(br, 3,  1, 1.20, 0.220);
     }
   }
 
-  for (const br of tree.masterTimelines) addBundle(br, 2, 1, 1.0, 0.130);
-  for (const br of tree.bridges)         addBundle(br, 2, 2, 1.04, 0.145);
-  for (const br of tree.extenders)       addBundle(br, 2, 2, 1.06, 0.135);
-  for (const br of tree.distantEchoes)   addBundle(br, 1, 2, 1.0, 0.042);
+  for (const br of tree.masterTimelines) addBundle(br, 2, 1, 1.0, 0.135);
+  for (const br of tree.bridges)         addBundle(br, 3, 2, 1.04, 0.130);
 
   // Shuffle so Density slider thins uniformly
   for (let i = filaments.length - 1; i > 0; i--) {
@@ -1592,7 +1462,7 @@ function buildFilamentsAndParticles() {
       ${FOG_GLSL}
       void main() {
         // Gentle atmospheric fade for distant filaments behind the crown
-        float depthFade = 1.0 - clamp((vDist - 120.0) / 140.0, 0.0, 0.50);
+        float depthFade = 1.0 - clamp((vDist - uFogStart) / 200.0, 0.0, 0.40);
         vec3 c = vColor * (vAlpha * depthFade);
         gl_FragColor = vec4(c, 1.0);
       }
@@ -1637,7 +1507,7 @@ function buildFilamentsAndParticles() {
         float sparkle = step(0.89, aMeta.z);
         float isTrunk = 1.0 - step(0.5, aMeta.y);
         float baseSize = (1.6 + 2.0 * pow(aMeta.z, 2.4) + sparkle * (isTrunk > 0.5 ? 0.9 : 1.9));
-        gl_PointSize = clamp(uPx * baseSize * (64.0 / max(-mv.z, 7.0)), 1.1 * uPx, (isTrunk > 0.5 ? 5.5 : 9.8) * uPx);
+        gl_PointSize = clamp(uPx * baseSize * (64.0 / max(-mv.z, 7.0)), 1.1 * uPx, (isTrunk > 0.5 ? 5.5 : 7.0) * uPx);
 
         float intensity = (0.44 + 0.68 * sparkle * (1.0 - isTrunk * 0.4)) * (0.76 + 0.24 * sin(uTime * 2.4 + aMeta.w));
         vec3 crest = aMeta.y < 1.5 ? aColor * 1.35 + vec3(0.10, 0.14, 0.08) : vec3(0.32, 0.92, 0.45);
@@ -1730,246 +1600,227 @@ function buildFilamentsAndParticles() {
 }
 
 // ---------------------------------------------------------------------------
-// 9. VOLUMETRIC NEBULA CLOUDS (Backlit Halo, Canopy Mist, Roots, Dark Framing!)
+// 9. LAYERED NEBULA CLOUDS (half resolution, split behind / in front of the tree)
 // ---------------------------------------------------------------------------
-const cloudTexA = makeCloudTexture(101, 0.95);
-const cloudTexB = makeCloudTexture(577, 1.15);
 
-function buildCloudLayer(specs, blending, renderOrder, useTreeGrowth = true) {
-  // Instanced/batched billboard quads via single draw call per layer!
-  const count = specs.length;
-  const pos = new Float32Array(count * 12);
-  const uv = new Float32Array(count * 8);
-  const offset = new Float32Array(count * 12); // corner offset (sx, sy)
-  const col = new Float32Array(count * 12);
-  const meta = new Float32Array(count * 16); // (alpha, rot, speed, order)
-  const idx = new Uint32Array(count * 6);
+const cloudBack = new THREE.Scene(), cloudFront = new THREE.Scene(), cloudGeos = [];
+const premultiplied = { transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending,
+  blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
 
-  const corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
-  const uvs = [[0, 0], [1, 0], [1, 1], [0, 1]];
-
-  for (let i = 0; i < count; i++) {
-    const s = specs[i];
-    const [cr, cg, cb] = toLinearRGB(new THREE.Color(s.color));
-    for (let c = 0; c < 4; c++) {
-      const v = i * 4 + c;
-      pos[v * 3] = s.x; pos[v * 3 + 1] = s.y; pos[v * 3 + 2] = s.z;
-      uv[v * 2] = uvs[c][0]; uv[v * 2 + 1] = uvs[c][1];
-      offset[v * 3] = corners[c][0] * s.size;
-      offset[v * 3 + 1] = corners[c][1] * (s.sizeY ?? s.size);
-      offset[v * 3 + 2] = 0;
-      col[v * 3] = cr; col[v * 3 + 1] = cg; col[v * 3 + 2] = cb;
-      meta[v * 4] = s.alpha;
-      meta[v * 4 + 1] = s.rot;
-      meta[v * 4 + 2] = s.seed;
-      meta[v * 4 + 3] = s.order;
-    }
-    const b = i * 6, v0 = i * 4;
-    idx[b] = v0; idx[b + 1] = v0 + 1; idx[b + 2] = v0 + 2;
-    idx[b + 3] = v0; idx[b + 4] = v0 + 2; idx[b + 5] = v0 + 3;
-  }
-
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  g.setAttribute('aOffset', new THREE.BufferAttribute(offset, 3));
-  g.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
-  g.setAttribute('aMeta', new THREE.BufferAttribute(meta, 4));
-  g.setIndex(new THREE.BufferAttribute(idx, 1));
-
-  const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      tCloud: { value: blending === THREE.AdditiveBlending ? cloudTexA : cloudTexB },
-      uTime: uni.uTime,
-      uGrow: uni.uGrow,
-      uTreeLight: uni.uTreeLight,
-      uNebulaGather: uni.uNebulaGather,
-      uCamRight: uni.uCamRight,
-      uCamUp: uni.uCamUp,
-      uUseGrowth: { value: useTreeGrowth ? 1.0 : 0.0 }
-    },
+function makeCloudMaterial(front) {
+  return new THREE.ShaderMaterial(Object.assign({
+    uniforms: { tNoise: { value: noiseTex }, uClock: cloudTime, uGrow: uni.uGrow, uTreeLight: uni.uTreeLight,
+      uNebulaGather: uni.uNebulaGather, uCamRight: uni.uCamRight, uCamUp: uni.uCamUp, uFront: { value: front } },
     vertexShader: `
-      uniform float uTime;
+      uniform float uClock, uFront;
       uniform vec3 uCamRight, uCamUp;
-      attribute vec3 aOffset, aColor;
-      attribute vec4 aMeta;
-      varying vec2 vUv;
-      varying vec3 vColor;
-      varying float vAlpha, vOrder;
+      attribute vec3 iPos, iColA, iColB, iGlow;
+      attribute vec2 iSize;
+      attribute vec4 iMeta; // alpha, occlusion, seed, growth order
+      varying vec2 vUv, vScreen;
+      varying vec3 vA, vB, vG;
+      varying vec4 vMeta;
+      varying float vW;
       void main() {
-        float ang = aMeta.y + sin(uTime * 0.08 + aMeta.z) * 0.14;
-        float ca = cos(ang), sa = sin(ang);
-        vec2 ro = vec2(aOffset.x * ca - aOffset.y * sa, aOffset.x * sa + aOffset.y * ca);
-        vec3 drift = vec3(
-          sin(uTime * 0.11 + aMeta.z * 1.7) * 1.8,
-          cos(uTime * 0.09 + aMeta.z * 1.1) * 1.2,
-          0.0
-        );
-        vec3 world = position + drift + uCamRight * ro.x + uCamUp * ro.y;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(world, 1.0);
-        vUv = uv;
-        vColor = aColor;
-        vAlpha = aMeta.x * (0.82 + 0.18 * sin(uTime * 0.27 + aMeta.z));
-        vOrder = aMeta.w;
-      }
-    `,
+        float s = iMeta.z, k = 0.6 + fract(s * 0.137);
+        vec3 c = iPos + vec3(sin(uClock * 0.031 * k + s), 0.45 * sin(uClock * 0.023 * k + s * 1.7), cos(uClock * 0.027 * k + s * 2.3)) * 3.5;
+        // which side of the tree is this cloud on, as seen right now?
+        vec3 pivot = vec3(0.0, 27.0, 0.0);
+        float near = smoothstep(-8.0, 20.0, dot(c - pivot, normalize(cameraPosition - pivot)));
+        vW = mix(1.0 - near, near * 0.70, uFront) * smoothstep(10.0, 48.0, distance(cameraPosition, c));
+        vW *= mix(1.0, 1.0 - smoothstep(85.0, 125.0, length(c.xz)), uFront);
+        float ang = 0.22 * sin(s) + 0.07 * sin(uClock * 0.04 * k + s);
+        vec2 q = position.xy * iSize;
+        q = vec2(q.x * cos(ang) - q.y * sin(ang), q.x * sin(ang) + q.y * cos(ang));
+        gl_Position = projectionMatrix * viewMatrix * vec4(c + uCamRight * q.x + uCamUp * q.y, 1.0);
+        vScreen = gl_Position.xy / max(gl_Position.w, 0.001);
+        if (vW < 0.01) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        vUv = position.xy * 2.0;
+        vA = iColA; vB = iColB; vG = iGlow; vMeta = iMeta;
+      }`,
     fragmentShader: `
-      uniform sampler2D tCloud;
-      uniform float uGrow, uTreeLight, uNebulaGather, uUseGrowth;
-      varying vec2 vUv;
-      varying vec3 vColor;
-      varying float vAlpha, vOrder;
+      uniform sampler2D tNoise;
+      uniform float uClock, uGrow, uTreeLight, uNebulaGather, uFront;
+      varying vec2 vUv, vScreen;
+      varying vec3 vA, vB, vG;
+      varying vec4 vMeta;
+      varying float vW;
       void main() {
-        vec4 tex = texture2D(tCloud, vUv);
-        float show = uUseGrowth > 0.5
-          ? smoothstep(vOrder - 0.08, vOrder + 0.18, uGrow) * (0.25 + 0.75 * uTreeLight)
-          : (0.42 + 0.58 * uNebulaGather);
-        float a = tex.a * vAlpha * show;
-        if (a < 0.004) discard;
-        vec3 c = vColor * (0.72 + 0.45 * tex.r);
-        gl_FragColor = vec4(c * ${blending === THREE.AdditiveBlending ? 'a' : '1.0'}, ${blending === THREE.AdditiveBlending ? '1.0' : 'a'});
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending
-  });
-
-  const m = new THREE.Mesh(g, mat);
-  m.frustumCulled = false;
-  m.renderOrder = renderOrder;
-  return m;
+        float s = vMeta.z, t = uClock * 0.0045;
+        vec2 o = vec2(fract(s * 0.618), fract(s * 0.414));
+        vec2 w = texture2D(tNoise, vUv * 0.30 + o + vec2(t, -t * 0.7)).rg - 0.5;
+        float n = texture2D(tNoise, vUv * 0.46 + w * 0.25 + o.yx - t * 0.6).r;
+        vec3 fine = texture2D(tNoise, vUv * 0.95 + w * 0.35 + o + t * 0.4).rgb;
+        float puff = texture2D(tNoise, vUv * 2.3 + w * 0.5 + o.yx - t * 0.3).b;
+        float shape = 1.0 - smoothstep(0.12, 1.0, length(vUv + w * 0.85 + (puff - 0.5) * 0.35));
+        shape *= 1.0 - smoothstep(0.72, 1.0, length(vUv)); // never show the quad edge
+        float body = n * 0.48 + fine.r * 0.24 + fine.b * 0.14 + puff * 0.14;
+        float grain = texture2D(tNoise, vUv * 2.1 + w * 0.8 - o + t * 0.2).b;
+        float dens = shape * smoothstep(0.40, 0.60, body + shape * 0.14 + (grain - 0.5) * 0.22);
+        float show = vMeta.w > 0.0 ? smoothstep(vMeta.w - 0.10, vMeta.w + 0.25, uGrow) * (0.3 + 0.7 * uTreeLight)
+                                   : 0.3 + 0.7 * uNebulaGather;
+        float a = dens * vMeta.x * vW * show;
+        // wisps in front stay sheer over the middle of the frame so the tree remains dominant
+        a *= mix(1.0, mix(0.16, 1.0, smoothstep(0.25, 0.90, length(vScreen * vec2(0.9, 0.8)))), uFront * (1.0 - step(vMeta.y, 0.28)));
+        if (a < 0.003) discard;
+        vec3 c = mix(vA, vB, smoothstep(-0.10, 0.14, w.x + (fine.g - 0.5) * 0.4));
+        c *= 0.22 + 1.50 * smoothstep(0.34, 0.72, body + (puff - 0.5) * 0.35); // sculpted shadows and billows
+        c *= 0.72 + 0.56 * grain; // fine internal texture
+        float vein = pow(1.0 - abs(fine.r - 0.5) * 2.0, 14.0);
+        c += vB * vein * 0.55 * smoothstep(0.35, 0.65, grain);
+        float pulse = 0.82 + 0.18 * sin(uClock * 0.17 + s + n * 9.0);
+        float lit = smoothstep(0.50, 0.80, fine.r * 0.55 + n * 0.45);
+        float bloomPuff = step(vMeta.y, 0.28);
+        c += vG * bloomPuff * smoothstep(0.46, 0.72, body + (puff - 0.5) * 0.5) * 1.7;
+        c += vG * (lit * lit * 1.5 + pow(1.0 - abs(fine.b - 0.5) * 2.0, 10.0) * 0.18) * pulse;
+        gl_FragColor = vec4(c * a, a * vMeta.y);
+      }`
+  }, premultiplied));
 }
 
-function buildCosmicClouds() {
-  const grp = new THREE.Group();
+const cloudSpecs = (() => {
+  const r = mulberry32(90210), R = (a, b) => a + (b - a) * r(), pick = list => list[Math.floor(r() * list.length)];
+  const list = [], motes = [];
+  const add = (x, y, z, w, h, a, b, glow, alpha, occ, order, dust = 0) => {
+    list.push({ p: [x, y, z], s: [w, h], a, b, glow, m: [alpha, occ, R(1, 100), order] });
+    for (let i = 0; i < dust; i++) motes.push({ x: x + R(-0.3, 0.3) * w, y: y + R(-0.3, 0.3) * h, z: z + R(-0.3, 0.3) * w,
+      c: glow === '#000000' ? b : glow, size: R(0.8, 2.4), a: R(0.12, 0.45), order });
+  };
+  // clouds are spread evenly around the tree so every Free Camera angle is enveloped
+  const ring = (n, rMin, rMax, yMin, yMax, fn) => {
+    for (let i = 0; i < n; i++) {
+      const a = (i + R(-0.4, 0.4)) / n * TAU * 5.0, d = R(rMin, rMax);
+      fn(Math.cos(a) * d, R(yMin, yMax), Math.sin(a) * d, i);
+    }
+  };
+  // distant formations
+  ring(34, 115, 170, -55, 105, (x, y, z) => {
+    const hi = y > 24;
+    add(x, y, z, R(90, 145), R(60, 100), pick(hi ? ['#12307e', '#2a1a6e'] : ['#063a36', '#082c50']),
+      pick(hi ? ['#3b2390', '#0e4a86'] : ['#0a5232', '#0b4a5c']), '#000000', R(0.45, 0.7), 0.7, 0);
+  });
+  // upper crown: blue, cyan, violet with pink-magenta accents
+  ring(46, 30, 76, 36, 78, (x, y, z, i) => {
+    const size = R(30, 56), pink = i % 5 === 0;
+    add(x, y, z, size, size * R(0.6, 0.85), pick(['#1748b4', '#2457c4', '#3a2a9a']), pick(['#5a35b4', '#1486b8', '#2c4fc0']),
+      pink ? '#e052b8' : pick(['#2fc4e8', '#4a8cff', '#8a66f0']), R(0.40, 0.68), 0.62, R(0.42, 0.70), 14);
+  });
+  // small bright blossoms of light inside the upper clouds
+  ring(16, 22, 62, 42, 76, (x, y, z, i) => add(x, y, z, R(11, 19), R(9, 15), '#2a3aa8', '#6a3ab0',
+    i % 2 ? '#ff62c0' : '#58d8ff', R(0.45, 0.7), 0.3, R(0.6, 0.8), 8));
+  // magenta flecks scattered through the crown itself
+  [[-44,56,16],[-30,70,10],[-8,77,12],[14,73,18],[34,66,14],[50,52,8],[-52,44,6],[24,50,26],[-20,48,28],[44,42,20],[6,62,30]]
+    .forEach(([x, y, z]) => add(x, y, z, R(9, 15), R(7, 12), '#2438a0', '#5a30a8', '#ff58c0', R(0.6, 0.8), 0.25, R(0.6, 0.8), 10));
+  // cumulus banks hugging the outer edge of the crown
+  ring(24, 46, 62, 34, 70, (x, y, z, i) => add(x, y, z, R(22, 34), R(17, 26), pick(['#1d55c0', '#2a3ca8']),
+    pick(['#1a90bc', '#5c38b0']), i % 4 ? '#48c8f0' : '#e858b8', R(0.55, 0.78), 0.6, R(0.55, 0.78), 6));
+  add(2, 54, -9, 24, 24, '#2a90b0', '#40b8b8', '#e8fff8', 0.8, 0.3, 0.5);
+  // middle: turquoise and emerald vapour
+  ring(30, 24, 70, 6, 34, (x, y, z) => {
+    const size = R(28, 52);
+    add(x, y, z, size, size * R(0.55, 0.8), pick(['#07606a', '#0a6a4c', '#0a4668']), pick(['#108a8c', '#14864a']),
+      pick(['#30d8c0', '#38e088', '#28a8d0']), R(0.34, 0.58), 0.6, R(0.12, 0.34), 10);
+  });
+  // lower: deep emerald and teal banks cradling the roots
+  ring(38, 20, 82, -34, 3, (x, y, z) => {
+    const size = R(32, 60);
+    add(x, y, z, size, size * R(0.45, 0.7), pick(['#043222', '#06423a', '#05301c']), pick(['#0d6a3a', '#0a5a5a']),
+      pick(['#1fb868', '#1a9a90', '#000000']), R(0.45, 0.75), 0.82, R(0.04, 0.22), 7);
+  });
+  // dark cosmic shadow masses that give the bright clouds their contrast
+  ring(16, 82, 112, -30, 66, (x, y, z) => add(x, y, z, R(46, 80), R(32, 56), '#01070d', '#03121a', '#000000', R(0.6, 0.9), 1.0, 0));
+  // thin tendrils linking the formations
+  ring(34, 28, 74, -22, 70, (x, y, z) => add(x, y, z, R(40, 72), R(7, 14), y > 30 ? '#2c58c0' : '#0c6a60',
+    y > 30 ? '#6a40b0' : '#168a62', y > 30 ? '#60c8ff' : '#40e0a0', R(0.30, 0.55), 0.35, R(0.2, 0.6)));
+  // shadow pockets between the bright banks, weighted to the lower sides like the reference
+  ring(18, 66, 94, -36, 30, (x, y, z) => add(x, y, z, R(34, 56), R(24, 40), '#000409', '#021017', '#000000', R(0.7, 0.92), 1.0, 0));
+  // luminous heart behind the crown and trunk
+  [[0, 46, -18, 46, 40, '#14709a', '#1c9aa0', '#d0fff4', 0.85, 0.4], [-4, 56, -30, 62, 44, '#1a3ea0', '#1878a8', '#60b8ff', 0.55, 0.55],
+   [0, 14, -12, 34, 46, '#0b6a3c', '#178a50', '#90f070', 0.55, 0.4], [0, -6, -12, 58, 30, '#085030', '#0c6a58', '#40d890', 0.55, 0.5]]
+    .forEach(c => add(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[1] > 30 ? 0.40 : 0.08));
+  return { list, motes };
+})();
 
-  // 1. Wide backlit atmospheric nebula clouds (moody deep emerald-green, teal & blue-violet!)
-  const backSpecs = [];
-  for (let i = 0; i < 48; i++) {
-    const x = rand(-165, 165);
-    const y = rand(-52, 112);
-    const z = rand(-115, -24);
-    const isHigh = y > 28;
-    const color = isHigh
-      ? (rng() < 0.45 ? '#12284a' : (rng() < 0.78 ? '#1d2258' : '#2a2252'))
-      : (rng() < 0.65 ? '#072a1c' : '#08292e');
-    backSpecs.push({ x, y, z, size: rand(56, 108), sizeY: rand(42, 76), color, alpha: rand(0.28, 0.48), rot: rand(0, TAU), seed: rng() * 100, order: 0.0 });
+{
+  // far-to-near order for the default view, then one instanced draw call per side
+  const list = cloudSpecs.list.slice().sort((a, b) => a.p[2] - b.p[2]);
+  const quad = new THREE.PlaneBufferGeometry(1, 1);
+  const g = new THREE.InstancedBufferGeometry();
+  g.index = quad.index;
+  g.setAttribute('position', quad.attributes.position);
+  const lin = h => toLinearRGB(new THREE.Color(h));
+  [['iPos', 3, c => c.p], ['iSize', 2, c => c.s], ['iColA', 3, c => lin(c.a)], ['iColB', 3, c => lin(c.b)],
+   ['iGlow', 3, c => lin(c.glow)], ['iMeta', 4, c => c.m]].forEach(([name, n, get]) =>
+    g.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(list.flatMap(get)), n)));
+  g.instanceCount = list.length;
+  cloudGeos.push(g);
+  [[cloudBack, 0], [cloudFront, 1]].forEach(([sc, front]) => {
+    const m = new THREE.Mesh(g, makeCloudMaterial(front));
+    m.frustumCulled = false;
+    sc.add(m);
+  });
+}
+
+// glowing motes suspended inside the clouds
+function buildNebulaMotes() {
+  const pos = [], col = [], meta = [];
+  for (const m of cloudSpecs.motes) {
+    pos.push(m.x, m.y, m.z);
+    col.push(...toLinearRGB(new THREE.Color(m.c)));
+    meta.push(m.size, m.a, (m.x * 7.31 + m.z * 3.17) % 100, m.order);
   }
-  grp.add(buildCloudLayer(backSpecs, THREE.NormalBlending, 0, false));
-
-  // Subtle nebulous realm-like atmospheric pockets tucked beside distant outer timeline branches!
-  const realmSpecs = tree.realmAnchors.map((ra, idx) => ({
-    x: ra.pos.x, y: ra.pos.y, z: ra.pos.z - 8,
-    size: rand(22, 34), sizeY: rand(18, 28),
-    color: idx % 2 === 0 ? '#2b4f8c' : '#4a3d88',
-    alpha: 0.20, rot: rand(0, TAU), seed: 120 + idx * 17, order: ra.order
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aMeta', new THREE.Float32BufferAttribute(meta, 4));
+  const pts = new THREE.Points(g, new THREE.ShaderMaterial({
+    uniforms: { uClock: cloudTime, uGrow: uni.uGrow, uPx: uni.uPx },
+    vertexShader: `
+      uniform float uClock, uGrow, uPx;
+      attribute vec3 aColor;
+      attribute vec4 aMeta;
+      varying vec3 vColor;
+      void main() {
+        vec3 p = position + vec3(cos(uClock * 0.08 + aMeta.z), sin(uClock * 0.11 + aMeta.z * 1.3), sin(uClock * 0.07 + aMeta.z)) * 1.6;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = clamp(uPx * aMeta.x * (90.0 / max(-mv.z, 8.0)), uPx, 5.0 * uPx);
+        vColor = aColor * aMeta.y * (0.55 + 0.45 * sin(uClock * 0.6 + aMeta.z * 5.0)) * smoothstep(aMeta.w, aMeta.w + 0.2, uGrow);
+      }`,
+    fragmentShader: `
+      varying vec3 vColor;
+      void main() {
+        vec2 uv = gl_PointCoord - 0.5;
+        float r2 = dot(uv, uv) * 4.0;
+        if (r2 > 1.0) discard;
+        gl_FragColor = vec4(vColor * exp(-r2 * 3.5), 1.0);
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
   }));
-  if (realmSpecs.length) grp.add(buildCloudLayer(realmSpecs, THREE.AdditiveBlending, 2, true));
-
-  // 2. Signature Loki S2 pale jade-emerald crown heart halo + monumental golden-emerald trunk river (drawn at renderOrder 2 behind dark boughs!)
-  const haloSpecs = [
-    { x: 0,  y: 42, z: -15, size: 48, sizeY: 44, color: '#42cca0', alpha: 0.34, rot: rand(0, TAU), seed: 11, order: 0.44 },
-    { x: -5, y: 46, z: -18, size: 58, sizeY: 46, color: '#2b8698', alpha: 0.18, rot: rand(0, TAU), seed: 27, order: 0.50 },
-    { x: 0,  y: 14, z: -9,  size: 40, sizeY: 46, color: '#2bb852', alpha: 0.28, rot: rand(0, TAU), seed: 59, order: 0.10 },
-    { x: 0,  y: 12, z: 5.5, size: 17, sizeY: 38, color: '#b4fc6a', alpha: 0.20, rot: 0.0, seed: 73, order: 0.08 },
-    { x: -2, y: -5, z: -10, size: 56, sizeY: 34, color: '#16843d', alpha: 0.24, rot: rand(0, TAU), seed: 89, order: 0.04 }
-  ];
-  grp.add(buildCloudLayer(haloSpecs, THREE.AdditiveBlending, 2, true));
-
-  // 3. Painterly billowing cosmic cloud puffs woven through inner-teal -> outer royal blue/violet/lavender dome!
-  const canopyAdd = [];
-  const canopyMist = [];
-  for (const br of tree.canopyBranches) {
-    if (br.depth === 1 || (br.depth === 2 && rng() < 0.88) || (br.depth === 3 && rng() < 0.62)) {
-      const u = rand(0.45, 0.99);
-      const idx = Math.min(br.points.length - 1, Math.round(u * (br.points.length - 1)));
-      const p = br.points[idx];
-      const r = Math.hypot(p.x, p.z);
-      const distFactor = clamp((r - 12) / 38, 0, 1);
-      const size = br.depth === 1 ? rand(22, 34) : (br.depth === 2 ? rand(22, 34) : rand(18, 28));
-      const ord = lerp(br.orderStart, br.orderEnd, u);
-
-      let mistHex;
-      const pick = rng();
-      if (r < 22 && p.y < 46) mistHex = pick < 0.58 ? '#1e6e62' : '#1e5078';
-      else if (pick < 0.36)   mistHex = '#2a4d94';
-      else if (pick < 0.68)   mistHex = '#4b3f9a';
-      else if (pick < 0.88)   mistHex = '#6d50a4';
-      else                    mistHex = '#925c92';
-
-      // Keep inner mist slightly sheer so the luminous jade crown heart silhouettes dark inner boughs!
-      const innerSheer = (r < 20 && p.y < 46) ? 0.65 : 1.0;
-      canopyMist.push({
-        x: p.x + rand(-3.0, 3.0), y: p.y + rand(-2.2, 3.0), z: p.z + rand(-3.0, 3.0),
-        size: size * 1.18, sizeY: size * rand(0.80, 1.10),
-        color: mistHex, alpha: rand(0.24, 0.42) * innerSheer * (0.78 + 0.35 * distFactor),
-        rot: rand(0, TAU), seed: rng() * 100, order: ord
-      });
-
-      if (rng() < 0.36) {
-        const hiHex = pick < 0.40 ? '#5072c4' : (pick < 0.80 ? '#8462c4' : '#b274a8');
-        canopyAdd.push({
-          x: p.x + rand(-2.2, 2.2), y: p.y + rand(-1.8, 2.2), z: p.z + rand(-1.8, 2.5),
-          size: size * 0.88, sizeY: size * 0.78,
-          color: hiHex, alpha: rand(0.06, 0.13),
-          rot: rand(0, TAU), seed: rng() * 100, order: ord
-        });
-      }
-    }
-  }
-  // Root-merging dark emerald & luminous green mist puffs
-  const rootMist = [];
-  for (const br of tree.rootBranches) {
-    if (br.depth <= 2 && rng() < 0.78) {
-      const idx = Math.min(br.points.length - 1, Math.round(rand(0.4, 0.92) * (br.points.length - 1)));
-      const p = br.points[idx];
-      rootMist.push({
-        x: p.x + rand(-2.0, 2.0), y: p.y + rand(-1.5, 1.5), z: p.z + rand(-2.0, 2.0),
-        size: rand(18, 30), sizeY: rand(11, 20),
-        color: rng() < 0.58 ? '#0a331d' : '#125a2e',
-        alpha: rand(0.22, 0.40), rot: rand(0, TAU), seed: rng() * 100,
-        order: br.orderStart + 0.08
-      });
-    }
-  }
-  grp.add(buildCloudLayer(canopyMist, THREE.NormalBlending, 1, true));
-  grp.add(buildCloudLayer(canopyAdd, THREE.AdditiveBlending, 6, true));
-  grp.add(buildCloudLayer(rootMist, THREE.NormalBlending, 1, true));
-
-  // 4. Bold DARK foreground framing cloud banks (signature Loki S2 monumental chiaroscuro framing deeper roots!)
-  const fgSpecs = [
-    { x: -86, y: 14,  z: 42, size: 78, sizeY: 56, color: '#020909', alpha: 0.92, rot: 0.4, seed: 3, order: 0 },
-    { x: -94, y: -12, z: 48, size: 92, sizeY: 64, color: '#010707', alpha: 0.95, rot: 1.7, seed: 8, order: 0 },
-    { x: -58, y: -34, z: 44, size: 74, sizeY: 48, color: '#020a08', alpha: 0.86, rot: 2.3, seed: 13, order: 0 },
-    { x: 82,  y: -18, z: 46, size: 88, sizeY: 62, color: '#010808', alpha: 0.92, rot: 0.9, seed: 21, order: 0 },
-    { x: 58,  y: -36, z: 44, size: 72, sizeY: 46, color: '#020a08', alpha: 0.84, rot: 2.8, seed: 34, order: 0 },
-    { x: 102, y: 18,  z: 36, size: 70, sizeY: 56, color: '#02080d', alpha: 0.72, rot: 1.1, seed: 55, order: 0 },
-    { x: -98, y: 74,  z: 28, size: 78, sizeY: 52, color: '#02090e', alpha: 0.56, rot: 2.0, seed: 71, order: 0 },
-    { x: 100, y: 68,  z: 28, size: 76, sizeY: 52, color: '#020810', alpha: 0.52, rot: 0.3, seed: 88, order: 0 },
-    { x: 0,   y: -48, z: 48, size: 152, sizeY: 44, color: '#020a08', alpha: 0.78, rot: 0.0, seed: 94, order: 0 }
-  ];
-  grp.add(buildCloudLayer(fgSpecs, THREE.NormalBlending, 8, false));
-
-  return grp;
+  pts.frustumCulled = false;
+  pts.renderOrder = 7;
+  return pts;
 }
 
 // Assemble full cosmic Yggdrasil scene
-const cloudGroup = buildCosmicClouds();
-scene.add(cloudGroup);
+scene.add(buildNebulaMotes());
+for (let i = 0; i < 8173; i++) rng(); // same random draws as the old cloud code, so the tree's strands are unchanged
+const treeGroup = new THREE.Group();
+treeGroup.scale.setScalar(TREE_SCALE);
+scene.add(treeGroup);
 const darkCoreMesh = buildDarkOrganicCores();
-scene.add(darkCoreMesh);
+treeGroup.add(darkCoreMesh);
 const glowCoreMesh = buildVolumetricGlowCores();
-scene.add(glowCoreMesh);
+treeGroup.add(glowCoreMesh);
 const filBundle = buildFilamentsAndParticles();
-scene.add(filBundle.lineMesh);
-scene.add(filBundle.ptMesh);
+treeGroup.add(filBundle.lineMesh);
+treeGroup.add(filBundle.ptMesh);
 scene.add(filBundle.dustMesh);
 
 // ---------------------------------------------------------------------------
 // 10. SILKY MULTI-SCALE HDR BLOOM (Preserves dark nebula + fine filaments!)
 // ---------------------------------------------------------------------------
-const defaultBloom = BLOOM_OVERRIDE !== null ? BLOOM_OVERRIDE : 0.36;
+const defaultBloom = BLOOM_OVERRIDE !== null ? BLOOM_OVERRIDE : 0.22;
 $('bloom').value = defaultBloom;
 let bloomStrength = defaultBloom;
 
@@ -1990,7 +1841,8 @@ function makeFSQuad(mat) {
 }
 const quadVS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
-const sceneRT = new THREE.WebGLRenderTarget(2, 2, {
+const RTClass = renderer.capabilities.isWebGL2 ? THREE.WebGLMultisampleRenderTarget : THREE.WebGLRenderTarget;
+const sceneRT = new RTClass(2, 2, {
   type: THREE.HalfFloatType,
   minFilter: THREE.LinearFilter,
   magFilter: THREE.LinearFilter,
@@ -1998,10 +1850,28 @@ const sceneRT = new THREE.WebGLRenderTarget(2, 2, {
   stencilBuffer: false
 });
 const brightRT = makeRT(2, 2);
+const cloudBackRT = makeRT(2, 2), cloudFrontRT = makeRT(2, 2);
+const cloudComposite = makeFSQuad(new THREE.ShaderMaterial(Object.assign({
+  uniforms: { tIn: { value: null } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: 'uniform sampler2D tIn; varying vec2 vUv; void main() { gl_FragColor = texture2D(tIn, vUv); }'
+}, premultiplied)));
+function drawClouds(sc, rt) {
+  renderer.setClearColor(0x000000, 0);
+  renderer.setRenderTarget(rt);
+  renderer.clear();
+  renderer.render(sc, camera);
+  renderer.setClearColor(0x041213, 1);
+}
+function compositeClouds(rt) {
+  cloudComposite.mat.uniforms.tIn.value = rt.texture;
+  renderer.setRenderTarget(sceneRT);
+  renderer.render(cloudComposite.scene, cloudComposite.camera);
+}
 const blurRTs = [[makeRT(2, 2), makeRT(2, 2)], [makeRT(2, 2), makeRT(2, 2)], [makeRT(2, 2), makeRT(2, 2)]];
 
 const brightQuad = makeFSQuad(new THREE.ShaderMaterial({
-  uniforms: { tIn: { value: null }, uThreshold: { value: 0.44 } },
+  uniforms: { tIn: { value: null }, uThreshold: { value: 0.52 } },
   vertexShader: quadVS,
   fragmentShader: `
     uniform sampler2D tIn;
@@ -2061,7 +1931,7 @@ const finalQuad = makeFSQuad(new THREE.ShaderMaterial({
         vec3 b0 = texture2D(tB0, vUv).rgb;
         vec3 b1 = texture2D(tB1, vUv).rgb;
         vec3 b2 = texture2D(tB2, vUv).rgb;
-        glow = (b0 * 0.50 + b1 * 0.34 + b2 * 0.24) * uBloom;
+        glow = (b0 * 0.66 + b1 * 0.28 + b2 * 0.12) * uBloom;
         float gl = max(glow.r, max(glow.g, glow.b));
         glow *= smoothstep(0.0015, 0.015, gl);
       }
@@ -2080,13 +1950,20 @@ const finalQuad = makeFSQuad(new THREE.ShaderMaterial({
 }));
 
 function renderFrame() {
+  camera.updateMatrixWorld();
+  skyCam.value.copy(camera.matrixWorld);
+  skyProj.value.copy(camera.projectionMatrixInverse);
+  drawClouds(cloudBack, cloudBackRT);
+  drawClouds(cloudFront, cloudFrontRT);
+
   renderer.setRenderTarget(sceneRT);
   renderer.clear();
-  // First draw rich procedural cosmic nebula backdrop with NO depth write
-  renderer.render(bgScene, bgCam);
+  renderer.render(bgScene, bgCam);   // distant sky
+  compositeClouds(cloudBackRT);      // clouds behind the tree
+  renderer.setRenderTarget(sceneRT);
   renderer.clearDepth();
-  // Then draw volumetric clouds, dark silhouette cores, luminous filaments & particles!
-  renderer.render(scene, camera);
+  renderer.render(scene, camera);    // the tree
+  compositeClouds(cloudFrontRT);     // wisps passing in front
 
   if (bloomStrength > 0.001) {
     brightQuad.mat.uniforms.tIn.value = sceneRT.texture;
@@ -2129,28 +2006,20 @@ function renderFrame() {
 // ---------------------------------------------------------------------------
 // 11. 40-SECOND CINEMATIC TIMELINE & CAMERA (Monumental Push-In + Subtle Drift)
 // ---------------------------------------------------------------------------
-const camKeys = [
-  [0.0,   0,  18, 224,  0, 19, 0],   // Opening cosmic clouds gathering, immense scale
-  [7.0,  10,  19, 214,  0, 19, 0],   // Deep emerald roots & thick trunk igniting
-  [14.0,  6,  22, 204,  0, 20, 0],   // Monumental crown arms & crossovers weaving
-  [21.0, -5,  24, 196,  0, 21, 0],   // Full Yggdrasil revealed with generous negative space!
-  [29.0,-10,  22, 192,  0, 20, 0],   // Slow monumental drift left
-  [35.0,  5,  21, 190,  0, 20, 0],   // Subtle awe-struck breathing push
-  [40.0,  0,  22, 193,  0, 20, 0]    // Enduring living cosmic tree vista
-];
-const posCurve = new THREE.CatmullRomCurve3(camKeys.map(k => V(k[1], k[2], k[3])), false, 'centripetal');
-const tgtCurve = new THREE.CatmullRomCurve3(camKeys.map(k => V(k[4], k[5], k[6])), false, 'centripetal');
-
 const viewPresets = {
   front:  { pos: [0, centerY + 2, heroDist], target: [0, centerY + 1, 0] },
   hero:   { pos: [34, centerY + 6, heroDist * 0.96], target: [0, centerY + 1, 0] },
   side:   { pos: [heroDist, centerY + 2, 0], target: [0, centerY + 1, 0] },
-  trunk:  { pos: [0, 13, 62], target: [0, 12, 0] },
-  canopy: { pos: [0, 48, 118], target: [0, 40, 0] },
-  roots:  { pos: [0, -16, 98], target: [0, -14, 0] },
+  trunk:  { pos: [0, 13, 46], target: [0, 12, 0] },
+  canopy: { pos: [0, 44, 78], target: [0, 38, 0] },
+  roots:  { pos: [0, -10, 68], target: [0, -7, 0] },
   top:    { pos: [0, tree.bounds.maxY + 125, 18], target: [0, 28, 0] },
   under:  { pos: [0, tree.bounds.minY - 96, 22], target: [0, 4, 0] }
 };
+
+Object.entries(viewPresets).forEach(([k, v]) => {
+  if (['trunk', 'canopy', 'roots'].includes(k)) { v.pos = v.pos.map(n => n * TREE_SCALE); v.target = v.target.map(n => n * TREE_SCALE); }
+});
 
 // Reusable vectors (zero allocations inside render loop!)
 const _camRight = V(1, 0, 0), _camUp = V(0, 1, 0), _camBack = V(0, 0, 1);
@@ -2160,7 +2029,12 @@ let playing = (FIXED_T === null);
 let free = false;
 let orb = { a: 0.06, e: 0.04, r: heroDist };
 let last = performance.now();
-let q = 1.0;
+const isMobile = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
+let q = isMobile ? 0.65 : 1.0;
+let formed = false;    // true once the timeline has really reached its end; only Replay clears it
+let rewind = null;     // short dissolve back to the seed before a replay
+let lift = 0;          // short screens: raise the framing so the panel does not sit on the roots
+let shown = false;     // loading text removed after the first rendered frame
 
 function setDensity(v) {
   $('dens').value = v;
@@ -2169,22 +2043,49 @@ function setDensity(v) {
   filBundle.pg.setDrawRange(0, Math.floor(filBundle.particleCount * v));
 }
 
+// Adaptive resolution: step down on sustained slow frames, back up when there is headroom
+let living = 0;
+let resScale = 1, avgMs = 16.7, nextAdapt = 4000, prev = 0;
+function adapt(now) {
+  if (prev) avgMs += (Math.min(now - prev, 100) - avgMs) * 0.05;
+  prev = now;
+  if (now < nextAdapt) return;
+  // phones: if the lowest resolution step is still too slow, drop one quality level
+  if (isMobile && avgMs > 30 && resScale <= 0.8 && q > 0.4) {
+    q = q > 0.65 ? 0.65 : 0.4;
+    $('quality').value = String(q); setDensity(Math.max(q, 0.6));
+    resScale = 1; nextAdapt = now + 4000; resize(); return;
+  }
+  const n = avgMs > 22 ? Math.max(0.8, resScale - 0.05) : avgMs < 17.5 ? Math.min(1, resScale + 0.05) : resScale;
+  nextAdapt = now + 2500;
+  if (n !== resScale) { resScale = n; resize(); }
+}
+
+const cloudScale = () => q >= 1 ? 0.75 : q >= 0.85 ? 0.62 : q >= 0.65 ? 0.5 : 0.35;
 function resize() {
   const w = innerWidth, h = innerHeight;
   // Strictly cap pixel ratio at 1.5 for smooth 60 FPS!
-  const r = Math.min(devicePixelRatio || 1, 1.5, 0.75 + q * 0.75);
+  const budget = q >= 1 ? 3.7e6 : q >= 0.85 ? 2.8e6 : q >= 0.65 ? 2.1e6 : 1.3e6;
+  const r = Math.min(devicePixelRatio || 1, 2, Math.sqrt(budget / (w * h))) * resScale;
   renderer.setPixelRatio(r);
   renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.fov = w < h ? 70 : 46;
   camera.updateProjectionMatrix();
+  refit();
   uni.uPx.value = r;
   uni.uAspect.value = w / Math.max(1, h);
 
   const pw = Math.max(2, Math.floor(w * r));
   const ph = Math.max(2, Math.floor(h * r));
+  if (sceneRT.samples !== undefined) {
+    const samples = q >= 0.85 && r < 1.75 ? 4 : 0;
+    if (samples !== sceneRT.samples) { sceneRT.dispose(); sceneRT.samples = samples; }
+  }
   sceneRT.setSize(pw, ph);
   brightRT.setSize(Math.max(2, pw >> 1), Math.max(2, ph >> 1));
+  cloudBackRT.setSize(Math.max(2, Math.floor(pw * cloudScale())), Math.max(2, Math.floor(ph * cloudScale())));
+  cloudFrontRT.setSize(Math.max(2, Math.floor(pw * cloudScale())), Math.max(2, Math.floor(ph * cloudScale())));
   blurRTs[0][0].setSize(Math.max(2, pw >> 1), Math.max(2, ph >> 1));
   blurRTs[0][1].setSize(Math.max(2, pw >> 1), Math.max(2, ph >> 1));
   blurRTs[1][0].setSize(Math.max(2, pw >> 2), Math.max(2, ph >> 2));
@@ -2193,30 +2094,240 @@ function resize() {
   blurRTs[2][1].setSize(Math.max(2, pw >> 3), Math.max(2, ph >> 3));
 }
 
-function evaluateCinematicCamera(t) {
-  let i = 0;
-  while (i < camKeys.length - 2 && t > camKeys[i + 1][0]) i++;
-  const segT = clamp((t - camKeys[i][0]) / (camKeys[i + 1][0] - camKeys[i][0]), 0, 1);
-  const u = (i + segT * 0.45 + ss(0, 1, segT) * 0.55) / (camKeys.length - 1);
-  camera.position.copy(posCurve.getPoint(u));
-  // Extremely subtle living camera drift after formation completes
-  const postDrift = ss(18.0, 24.0, t);
-  camera.position.x += Math.sin(t * 0.17) * 1.4 * postDrift;
-  camera.position.y += Math.cos(t * 0.13) * 0.9 * postDrift;
-  camera.lookAt(tgtCurve.getPoint(u));
+// ---------------------------------------------------------------------------
+// CINEMATIC CAMERA: four shots, one owner of the camera at any time
+// ---------------------------------------------------------------------------
+// Every pose is cylindrical around the tree axis: [azimuth, radius, height, targetHeight].
+// Blending in this space swings around the tree instead of cutting through it.
+const fitPoints = [];
+for (const br of tree.branches) for (let i = 0; i < br.points.length; i += 3) fitPoints.push(br.points[i].clone().multiplyScalar(TREE_SCALE));
+for (const br of tree.branches) fitPoints.push(br.points[br.points.length - 1].clone().multiplyScalar(TREE_SCALE));
+const midY = centerY * TREE_SCALE;
+
+// smallest distance at which every branch tip is inside the frame, for a given viewing angle
+function fitDistance(az, el, aimY, margin = 0.95) {
+  const tv = Math.tan(camera.fov * Math.PI / 360), th = tv * camera.aspect;
+  const bz = V(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+  const bx = V(Math.cos(az), 0, -Math.sin(az)), by = bz.clone().cross(bx), p = V();
+  let d = 0;
+  for (const point of fitPoints) {
+    p.copy(point); p.y -= aimY;
+    const z = p.dot(bz);
+    d = Math.max(d, z + Math.abs(p.dot(bx)) / (th * margin), z + Math.abs(p.dot(by)) / (tv * margin));
+  }
+  return d;
 }
+// pick the aim height that lets the camera come closest, which centres the tree in the frame
+function bestFit(angles, el) {
+  let best = { d: Infinity, y: midY };
+  for (let y = midY - 40; y <= midY + 16; y += 4) {
+    const d = Math.max(...angles.map(az => fitDistance(az, el, y)));
+    if (d < best.d) best = { d, y };
+  }
+  return best;
+}
+const fit = {};
+function refit() {
+  const around = [0, 1, 2, 3, 4, 5, 6, 7].map(i => i * TAU / 8);
+  fit.front = bestFit([0.06], 0.05);
+  fit.orbit = bestFit(around, 0.11);
+  fit.aerial = bestFit([3.3], 0.92);
+}
+
+const ease = x => { x = clamp(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
+const orbital = (out, az, el, d, y) => { out[0] = az; out[1] = d * Math.cos(el); out[2] = y + d * Math.sin(el); out[3] = y; return out; };
+const SHOTS = [
+  { id: 'establish', name: 'Establishing', len: 20, pose: (u, o) => { const e = ease(u); return orbital(o, lerp(-0.22, 0.06, e), lerp(0.10, 0.05, e), fit.front.d * lerp(1.42, 1.0, e), fit.front.y); } },
+  { id: 'low', name: 'Low angle', len: 22, pose: (u, o) => { const e = ease(u);
+      o[0] = lerp(0.35, -0.12, e); o[1] = fit.front.d * lerp(0.52, 0.47, e);
+      o[2] = lerp(-30, -26, e); o[3] = lerp(-6, 52, ease((u - 0.08) / 0.84));
+      o[4] = 14 * ease((u - 0.2) / 0.75); return o; } }, // wider lens as the crown is revealed
+  { id: 'orbit', name: 'Orbit', len: 40, pose: (u, o) => { const e = lerp(u, ease(u), 0.55); return orbital(o, -0.12 + e * 2.5, 0.08 + 0.07 * Math.sin(Math.PI * e), fit.orbit.d * 1.01, fit.orbit.y); } },
+  { id: 'aerial', name: 'Aerial', len: 22, pose: (u, o) => { const e = ease(u); return orbital(o, lerp(2.4, 3.3, e), lerp(0.12, 0.92, e), lerp(fit.orbit.d * 1.02, fit.aerial.d, e), lerp(fit.orbit.y, fit.aerial.y, e)); } }
+];
+
+const cine = { shot: 0, time: 0, auto: true, paused: false, blend: 1, blendLen: 4 };
+const pose = [0, 200, 30, 30, 0], from = [0, 200, 30, 30, 0], live = [0, 200, 30, 30, 0]; // last value: extra field of view
+const baseFov = () => camera.aspect < 1 ? 70 : 46;
+
+// remember where the camera is now, so the next shot eases out of it
+function captureCamera() {
+  camera.getWorldDirection(_f);
+  const p = camera.position, horiz = Math.hypot(p.x, p.z), flat = Math.max(0.05, Math.hypot(_f.x, _f.z));
+  from[0] = Math.atan2(p.x, p.z); from[1] = horiz; from[2] = p.y;
+  from[3] = clamp(p.y + _f.y / flat * horiz, -60, 110);
+  from[4] = camera.fov - baseFov();
+}
+function startShot(i, blend = true) {
+  if (blend) captureCamera();
+  cine.shot = i; cine.time = 0; cine.blend = blend ? 0 : 1; cine.paused = false;
+  updateCameraUI();
+}
+
+function updateCinematic(dt) {
+  const s = SHOTS[cine.shot];
+  if (!cine.paused) {
+    cine.time += dt;
+    if (cine.blend < 1) cine.blend = Math.min(1, cine.blend + dt / cine.blendLen);
+  }
+  live[4] = 0;
+  s.pose(Math.min(1, cine.time / s.len), live);
+  const w = ease(cine.blend);
+  let turn = live[0] - from[0];
+  turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+  pose[0] = cine.blend < 1 ? from[0] + turn * w : live[0];
+  for (let k = 1; k < 5; k++) pose[k] = lerp(from[k], live[k], w);
+  if (Math.abs(camera.fov - baseFov() - pose[4]) > 0.001) { camera.fov = baseFov() + pose[4]; camera.updateProjectionMatrix(); }
+  camera.position.set(Math.sin(pose[0]) * pose[1], pose[2], Math.cos(pose[0]) * pose[1]);
+  camera.lookAt(0, pose[3], 0);
+  if (cine.auto && !cine.paused && cine.time >= s.len + 1.5) startShot((cine.shot + 1) % SHOTS.length);
+}
+
+// Cosmic foliage: one instanced, curved, pointed leaf anchored to real canopy branches
+const leaves = (() => {
+  const g = new THREE.PlaneBufferGeometry(1, 1, 2, 5), P = g.attributes.position, U = g.attributes.uv;
+  for (let i = 0; i < P.count; i++) {
+    const v = P.getX(i) * 2, u = P.getY(i) + 0.5;
+    const w = 0.24 * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.75)), 0.9) * (v < 0 ? 0.88 : 1);
+    P.setXYZ(i, v * w + 0.07 * u * u, u, 0.22 * u * u + 0.09 * v * v);
+    U.setXY(i, v, u);
+  }
+  const ramp = ['#35d6c4','#3f9cf0','#3a5fe0','#5a48d0','#9a55d8'].map(h => new THREE.Color(h).convertSRGBToLinear());
+  const lav = new THREE.Color('#cbb8ff').convertSRGBToLinear(), list = [], Y = V(0, 1, 0);
+  for (const br of tree.canopyBranches) {
+    const d = br.depth, n = d === 1 ? 2 : d === 2 ? 4 : d === 3 ? 6 : 7;
+    for (let c = 0; c < n; c++) {
+      const u = c === n - 1 && d > 2 ? 1 : rand(d < 3 ? 0.45 : 0.15, 1);
+      const i = Math.round(u * (br.points.length - 1)), p = br.points[i], t = br.T[i];
+      const k = clamp((Math.hypot(p.x, (p.y - 30) * 0.9, p.z) - 12) / 40, 0, 0.999);
+      if (rng() > 0.35 + k) continue;
+      const phase = rng() * TAU, m = u === 1 ? 6 : 3;
+      for (let j = 0; j < m; j++) {
+        const dir = t.clone().multiplyScalar(0.7).add(V(rand(-1, 1), rand(-0.8, 0.9), rand(-1, 1))).normalize();
+        const q = new THREE.Quaternion().setFromUnitVectors(Y, dir).multiply(new THREE.Quaternion().setFromAxisAngle(Y, rand(0, TAU)));
+        const len = rand(0.7, 1.6), col = rng() < 0.07 ? lav : ramp[Math.floor(clamp(k + rand(-0.1, 0.1), 0, 0.999) * 5)];
+        list.push({ m: new THREE.Matrix4().compose(V(0, 0, 0), q, V(len * rand(0.75, 1.2), len, len)),
+          base: [p.x, p.y, p.z, Math.min(1, lerp(br.orderStart, br.orderEnd, u) + rand(0.01, 0.05))],
+          info: [phase + rand(-0.4, 0.4), br.swaySeed || 0, rand(0.65, 1.25)], col });
+      }
+    }
+  }
+  for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: uni.uTime, uGrow: uni.uGrow }, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    vertexShader: `uniform float uTime, uGrow; attribute vec4 aBase; attribute vec3 aInfo, aCol;
+      varying vec2 vUv; varying vec3 vCol; varying vec2 vI;
+      ${SWAY_GLSL}
+      void main() {
+        float g = smoothstep(aBase.w, aBase.w + 0.045, uGrow);
+        vec3 l = mat3(instanceMatrix) * position * g;
+        float a = sin(uTime * 0.55 + aInfo.x - aBase.x * 0.07) * 0.11 * position.y;
+        l.xz = mat2(cos(a), -sin(a), sin(a), cos(a)) * l.xz;
+        l.y += sin(uTime * 0.8 + aInfo.x * 1.7) * 0.07 * position.y * g;
+        vec3 w = treeSway(aBase.xyz, uTime, 1.0, aInfo.y) + l;
+        vUv = uv; vCol = aCol * aInfo.z; vI = vec2(aInfo.x, g);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(w, 1.0);
+      }`,
+    fragmentShader: `uniform float uTime; varying vec2 vUv; varying vec3 vCol; varying vec2 vI;
+      void main() {
+        if (vI.y < 0.001) discard;
+        float x = abs(vUv.x), y = vUv.y;
+        float mid = 1.0 - smoothstep(0.02, 0.11, x);
+        float side = (1.0 - smoothstep(0.04, 0.16, abs(fract(y * 5.0 - x * 1.8) - 0.5))) * (1.0 - x);
+        float edge = smoothstep(0.7, 1.0, x);
+        float pulse = pow(0.5 + 0.5 * sin(y * 6.0 - uTime * 1.2 + vI.x), 6.0);
+        float vein = max(mid, side * 0.7);
+        vec3 c = vCol * (0.45 + 0.6 * edge + vein * (0.7 + 1.1 * pulse));
+        c += vec3(0.02, 0.22, 0.28) * vein * pulse;
+        gl_FragColor = vec4(c, 0.34 + 0.3 * edge + 0.34 * vein);
+      }`
+  });
+  const mesh = new THREE.InstancedMesh(g, mat, list.length);
+  const base = [], info = [], col = [];
+  list.forEach((l, i) => { mesh.setMatrixAt(i, l.m); base.push(...l.base); info.push(...l.info); col.push(l.col.r, l.col.g, l.col.b); });
+  [['aBase', base, 4], ['aInfo', info, 3], ['aCol', col, 3]].forEach(([n, a, k]) => g.setAttribute(n, new THREE.InstancedBufferAttribute(new Float32Array(a), k)));
+  mesh.frustumCulled = false; mesh.renderOrder = 7; mesh.userData.n = list.length;
+  treeGroup.add(mesh);
+  return mesh;
+})();
+
+// Free camera: orbit a movable target; WASD/QE carry the target through space
+const fc = { t: V(0, midY, 0), a: 0, e: 0, r: heroDist }, keys = new Set();
+let homing = false; // Reset camera glides back instead of jumping
+const off = () => V(Math.sin(fc.a) * Math.cos(fc.e), Math.sin(fc.e), Math.cos(fc.a) * Math.cos(fc.e)).multiplyScalar(fc.r);
+function setFree(on) {
+  if (on && !free) {
+    const f = camera.getWorldDirection(V(0, 0, 0)), d = camera.position.distanceTo(V(0, midY, 0));
+    fc.t.copy(camera.position).addScaledVector(f, d);
+    fc.r = d; fc.a = Math.atan2(-f.x, -f.z); fc.e = Math.asin(clamp(-f.y, -1, 1));
+  }
+  const was = free;
+  free = on; keys.clear(); homing = false;
+  if (was && !on) startShot(cine.shot);
+  updateCameraUI();
+}
+function updateCameraUI() {
+  $('cam').textContent = free ? 'Mode: Free Camera' : 'Mode: Cinematic';
+  $('shotSel').value = cine.auto ? 'auto' : SHOTS[cine.shot].id;
+  $('shotName').textContent = free ? '' : SHOTS[cine.shot].name;
+  $('camPause').textContent = cine.paused ? 'Resume camera' : 'Pause camera';
+  $('camPause').disabled = free;
+}
+const _o = V(), _f = V(), _r = V(), _p = V();
+function updateFree(dt) {
+  if (homing) {
+    const k = 1 - Math.exp(-dt * 2.5);
+    fc.t.lerp(_p.set(0, fit.front.y, 0), k);
+    fc.a += Math.atan2(Math.sin(-fc.a), Math.cos(-fc.a)) * k;
+    fc.e -= fc.e * k;
+    fc.r = lerp(fc.r, fit.front.d, k);
+    if (keys.size || Math.abs(fc.r - fit.front.d) < 0.2) homing = false;
+  }
+  const k = c => keys.has(c) ? 1 : 0;
+  const sp = dt * +$('mv').value * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 3 : 1);
+  _o.set(Math.sin(fc.a) * Math.cos(fc.e), Math.sin(fc.e), Math.cos(fc.a) * Math.cos(fc.e));
+  const f = _f.copy(_o).negate(), rt = _r.set(-f.z, 0, f.x).normalize();
+  _o.multiplyScalar(fc.r);
+  fc.t.addScaledVector(f, (k('KeyW') - k('KeyS')) * sp).addScaledVector(rt, (k('KeyD') - k('KeyA')) * sp);
+  fc.t.y += (k('KeyE') - k('KeyQ')) * sp;
+  camera.position.lerp(_p.copy(fc.t).add(_o), 1 - Math.exp(-dt * 14));
+  camera.lookAt(_p.copy(camera.position).sub(_o));
+  if (Math.abs(camera.fov - baseFov()) > 0.01) { camera.fov = lerp(camera.fov, baseFov(), 1 - Math.exp(-dt * 3)); camera.updateProjectionMatrix(); }
+}
+
+// GPU reset handling: stop drawing while the context is gone, come back one quality step lower
+let contextLost = false;
+renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); contextLost = true; });
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  q = [0.85, 0.65, 0.4].find(v => v < q) || 0.4;
+  $('quality').value = String(q);
+  setDensity(q);
+  resize();
+  contextLost = false;
+});
 
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min((now - last) / 1000, 0.05);
+  music.update(Math.min(Math.max(0, now - last) / 1000, 0.1));
+  if (contextLost) { last = now; prev = 0; return; }
+  adapt(now);
+  const dt = clamp((now - last) / 1000, 0, 0.05);
   last = now;
-  if (playing) {
+  if (rewind) {
+    rewind.k = Math.min(1, rewind.k + dt / 1.8);
+    T = rewind.from * (1 - ease(rewind.k));
+    living = rewind.clock - T; // keeps the motion clock running forwards, so nothing snaps
+    if (rewind.k >= 1) { rewind = null; T = 0; playing = true; }
+  } else if (playing) {
     T = Math.min(40, T + dt * parseFloat($('speed').value));
-    if (T >= 40) { playing = false; $('play').textContent = 'Play'; }
+    if (T >= 40) playing = false;
   }
+  if (!formed && !rewind && T >= 40) setFormed(true);
 
   // Seamless living time after formation!
-  uni.uTime.value = (free && !playing) ? now / 1000 : T;
+  if (T >= 40 && !rewind) living += dt;
+  uni.uTime.value = (free && !playing) ? now / 1000 : T + living;
+  cloudTime.value = FIXED_T !== null ? FIXED_T : now / 1000;
 
   if (!VIEW_PRESET) {
     // 10-step progressive cosmic formation (0..21s), living forever afterward!
@@ -2236,16 +2347,18 @@ function frame(now) {
     camera.position.set(...vp.pos);
     camera.lookAt(...vp.target);
   } else if (free) {
-    camera.position.set(
-      Math.sin(orb.a) * Math.cos(orb.e) * orb.r,
-      centerY + Math.sin(orb.e) * orb.r,
-      Math.cos(orb.a) * Math.cos(orb.e) * orb.r
-    );
-    camera.lookAt(0, centerY + 1, 0);
+    updateFree(dt);
   } else {
-    evaluateCinematicCamera(T);
+    updateCinematic(dt);
   }
 
+  const wantLift = formed && innerHeight <= 500 && !$('ui').classList.contains('off') ? 52 : 0;
+  if (lift !== wantLift || (lift && camera.view.fullWidth !== innerWidth)) {
+    lift = Math.abs(wantLift - lift) < 0.5 ? wantLift : lerp(lift, wantLift, 1 - Math.exp(-dt * 3));
+    camera.setViewOffset(innerWidth, innerHeight, 0, lift, innerWidth, innerHeight);
+  }
+
+  uni.uFogStart.value = Math.hypot(camera.position.x, camera.position.y - midY, camera.position.z) - 45;
   camera.updateMatrixWorld();
   camera.matrixWorld.extractBasis(_camRight, _camUp, _camBack);
   uni.uCamRight.value.copy(_camRight);
@@ -2253,29 +2366,139 @@ function frame(now) {
   uni.uCamPos.value.copy(camera.position);
 
   $('seek').value = T;
-  $('time').textContent = T.toFixed(1) + ' / 40.0 s';
-  $('play').textContent = playing ? 'Pause' : 'Play';
+  const tl = T.toFixed(1) + ' / 40.0 s', pl = playing ? 'Pause' : 'Play';
+  if ($('time').textContent !== tl) $('time').textContent = tl;
+  if ($('play').textContent !== pl) $('play').textContent = pl;
 
+  leaves.count = Math.floor(leaves.userData.n * +$('dens').value);
   renderFrame();
+  if (!shown) { shown = true; $('loader').classList.add('gone'); }
+}
+
+// ---------------------------------------------------------------------------
+// BACKGROUND MUSIC
+// >>> PUT YOUR MUSIC FILE HERE <<<
+// Save it as   public/audio/yggdrasil-theme.mp3   (path is relative to this HTML file).
+// To use another name or folder, change MUSIC_FILE below. MP3, OGG, M4A and WAV all work.
+// ---------------------------------------------------------------------------
+const MUSIC_FILE = 'loki.mp3';
+const music = (() => {
+  const el = new Audio(); // the only audio instance
+  el.loop = true; el.preload = 'auto';
+  el.volume = 0.5;
+  const canSetVolume = el.volume === 0.5; // iOS ignores script volume: hardware buttons only
+  el.volume = 0;
+  $('volLabel').hidden = !canSetVolume;
+  const state = { wanted: false, missing: false, level: 0, volume: 0.6 };
+  // events browsers accept as a user gesture (touch counts on release, not on touch start)
+  const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'];
+  let armed = false;
+  function ui() {
+    const on = state.wanted && !state.missing;
+    $('musicPlay').textContent = on ? 'Pause music' : 'Play music';
+    $('musicMute').textContent = el.muted ? 'Unmute' : 'Mute';
+    $('musicPlay').disabled = $('musicMute').disabled = $('musicVol').disabled = state.missing;
+    $('musicStatus').textContent = state.missing ? 'No music file' : !on ? 'Music stopped' : el.muted ? 'Music muted' : 'Music playing';
+  }
+  function arm(on) {
+    if (on !== armed) GESTURES.forEach(n => window[on ? 'addEventListener' : 'removeEventListener'](n, unlock, true));
+    armed = on;
+    $('soundBtn').hidden = !on;
+  }
+  function unlock(e) {
+    if (e.key === 'Escape' || e.target.closest?.('#audio')) return; // the music buttons handle themselves
+    play();
+  }
+  el.addEventListener('error', () => { state.missing = true; state.wanted = false; arm(false); ui(); });
+  el.src = MUSIC_FILE;
+  function play() {
+    if (state.missing) return;
+    state.wanted = true; ui();
+    el.play().then(() => arm(false)).catch(err => {
+      if (!el.paused) return;
+      state.wanted = false; ui();
+      if (err.name === 'NotAllowedError' && !state.missing) arm(true); // autoplay blocked: wait for a gesture
+    });
+  }
+  function stop() { state.wanted = false; arm(false); ui(); } // fades out, then pauses
+  function update(dt) { // driven by the main loop: about 2.5 s fade in, 1.2 s fade out
+    if (state.wanted && el.paused) return; // still waiting for play() to succeed
+    const target = state.wanted ? 1 : 0;
+    if (state.level !== target) state.level = clamp(state.level + (state.wanted ? dt / 2.5 : -dt / 1.2), 0, 1);
+    const v = state.level * state.volume;
+    if (canSetVolume && Math.abs(el.volume - v) > 0.001) el.volume = v;
+    if (!state.wanted && (state.level === 0 || !canSetVolume) && !el.paused) el.pause();
+  }
+  $('musicPlay').onclick = () => state.wanted ? stop() : play();
+  $('musicMute').onclick = () => { el.muted = !el.muted; ui(); };
+  $('musicVol').oninput = e => { state.volume = +e.target.value; };
+  addEventListener('pagehide', e => { el.pause(); if (!e.persisted) { el.removeAttribute('src'); el.load(); } });
+  ui();
+  return { play, stop, update };
+})();
+
+// Formation state: the panel exists only for a fully formed tree
+function openSettings(on) {
+  $('settings').hidden = !on;
+  $('settingsBtn').setAttribute('aria-expanded', String(on));
+}
+function setFormed(on) {
+  formed = on;
+  if (!on) { openSettings(false); document.activeElement?.blur(); }
+  $('ui').classList.toggle('show', on);
+}
+function replay() {
+  if (rewind) return;
+  setFormed(false);
+  if (params.get('ui') !== 'off') $('ui').classList.remove('off');
+  free = false; homing = false; keys.clear(); pts.clear();
+  cine.auto = true; startShot(0); // eases from wherever the camera is now
+  $('speed').value = '1';
+  // the tree is already complete at about 21 s, so the dissolve starts from there
+  rewind = { from: Math.min(T, 21), k: 0, clock: T + living };
+  playing = false;
 }
 
 // Controls
-$('play').onclick = () => { if (T >= 40) T = 0; playing = !playing; $('play').textContent = playing ? 'Pause' : 'Play'; };
-$('restart').onclick = () => { T = 0; playing = true; $('play').textContent = 'Pause'; };
+$('play').onclick = () => { if (T >= 40) replay(); else playing = !playing; };
+$('replay').onclick = $('replay2').onclick = replay;
+$('settingsBtn').onclick = () => openSettings($('settings').hidden);
+addEventListener('keydown', e => { if (e.key === 'Escape') openSettings(false); });
 $('seek').oninput = e => { T = +e.target.value; };
-$('cam').onclick = () => { free = !free; $('cam').textContent = free ? 'Cinematic camera' : 'Free camera'; };
+$('cam').onclick = () => setFree(!free);
+$('shotSel').onchange = e => {
+  cine.auto = e.target.value === 'auto';
+  free = false; keys.clear();
+  startShot(cine.auto ? 0 : SHOTS.findIndex(x => x.id === e.target.value));
+};
+$('camPause').onclick = () => { cine.paused = !cine.paused; updateCameraUI(); };
+$('reset').onclick = () => { setFree(true); homing = true; };
+addEventListener('keydown', e => {
+  if (free && /^(Key[WASDQE]|Shift)/.test(e.code) && !e.ctrlKey && !e.metaKey) { keys.add(e.code); e.preventDefault(); }
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
 $('quality').onchange = e => { q = +e.target.value; setDensity(q); resize(); };
 $('dens').oninput = e => setDensity(+e.target.value);
 $('bloom').oninput = e => { bloomStrength = +e.target.value; };
-$('full').onclick = () => {
-  const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
-  p?.catch(() => {});
-};
-const hide = () => $('ui').classList.toggle('off');
+const root = document.documentElement;
+const enterFS = root.requestFullscreen || root.webkitRequestFullscreen;
+const exitFS = document.exitFullscreen || document.webkitExitFullscreen;
+const inFS = () => document.fullscreenElement || document.webkitFullscreenElement;
+const quietly = f => { try { f()?.catch?.(() => {}); } catch (_) {} };
+if (!enterFS) $('full').hidden = true; // e.g. iPhone Safari
+$('full').onclick = () => quietly(() => inFS() ? exitFS.call(document) : enterFS.call(root));
+['fullscreenchange', 'webkitfullscreenchange'].forEach(n => document.addEventListener(n, () => {
+  $('full').textContent = inFS() ? 'Exit fullscreen' : 'Fullscreen';
+  resize();
+}));
+const hide = () => { if (formed) $('ui').classList.toggle('off'); };
 $('hide').onclick = hide;
 addEventListener('keydown', e => { if (e.key.toLowerCase() === 'h') hide(); });
 
 $('shot').onclick = () => {
+  if (contextLost) return;
+  renderFrame(); // draw and capture in the same task, no preserveDrawingBuffer needed
   renderer.domElement.toBlob(b => {
     if (!b) return;
     const url = URL.createObjectURL(b);
@@ -2288,40 +2511,93 @@ $('shot').onclick = () => {
 };
 
 const c = renderer.domElement, pts = new Map();
-c.onpointerdown = e => { c.setPointerCapture(e.pointerId); pts.set(e.pointerId, e); };
-c.onpointerup = c.onpointercancel = e => pts.delete(e.pointerId);
+c.style.touchAction = 'none';
+c.oncontextmenu = e => e.preventDefault();
+let press = null; // tap versus drag
+c.onpointerdown = e => {
+  homing = false; e.preventDefault(); if (document.activeElement) document.activeElement.blur();
+  c.setPointerCapture(e.pointerId); pts.set(e.pointerId, e);
+  press = pts.size === 1 ? { x: e.clientX, y: e.clientY, moved: false } : null;
+};
+c.onpointerup = c.onpointercancel = e => {
+  pts.delete(e.pointerId);
+  if (e.type === 'pointerup' && press && !press.moved && formed) { // a tap closes settings or brings hidden controls back
+    openSettings(false); $('ui').classList.remove('off');
+  }
+  if (!pts.size) press = null;
+};
+function pan(dx, dy) {
+  const k = fc.r * 2 * Math.tan(camera.fov * Math.PI / 360) / innerHeight;
+  fc.t.addScaledVector(V(1, 0, 0).applyQuaternion(camera.quaternion), -dx * k).addScaledVector(V(0, 1, 0).applyQuaternion(camera.quaternion), dy * k);
+}
+const zoom = m => { fc.r = clamp(fc.r * m, 1, 500); };
 c.onpointermove = e => {
   const o = pts.get(e.pointerId);
-  if (!o || !free) return;
-  if (pts.size === 2) {
-    const other = [...pts.values()].find(p => p.pointerId !== e.pointerId);
-    const d = p => Math.hypot(p.clientX - other.clientX, p.clientY - other.clientY);
-    orb.r = clamp(orb.r * d(o) / Math.max(1, d(e)), 14, 280);
-  } else {
-    orb.a -= (e.clientX - o.clientX) * 0.006;
-    orb.e = clamp(orb.e + (e.clientY - o.clientY) * 0.006, -1.45, 1.45);
+  if (!o) return;
+  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) press.moved = true;
+  if (!free) { // dragging or pinching a formed tree takes over the camera
+    if (!formed || (press && !press.moved)) { pts.set(e.pointerId, e); return; }
+    setFree(true);
   }
+  const dx = e.clientX - o.clientX, dy = e.clientY - o.clientY;
+  if (pts.size === 2) {
+    const q = [...pts.values()].find(p => p.pointerId !== e.pointerId);
+    const d = p => Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY);
+    zoom(d(o) / Math.max(1, d(e)));
+    pan(dx / 2, dy / 2);
+  } else if (e.buttons & 6) pan(dx, dy);
+  else { fc.a -= dx * 0.006; fc.e = clamp(fc.e + dy * 0.006, -1.55, 1.55); }
   pts.set(e.pointerId, e);
 };
-c.addEventListener('wheel', e => {
-  e.preventDefault();
-  orb.r = clamp(orb.r * (1 + e.deltaY * 0.001), 14, 280);
-}, { passive: false });
+c.addEventListener('wheel', e => { e.preventDefault(); if (formed && !free) setFree(true); if (free) zoom(Math.exp(e.deltaY * 0.001)); }, { passive: false });
 
 addEventListener('resize', resize);
-setDensity(DEFAULT_DENSITY);
+window.visualViewport?.addEventListener('resize', resize);
+$('quality').value = String(q);
+setDensity(params.has('dens') || !isMobile ? DEFAULT_DENSITY : 0.8);
 resize();
+updateCameraUI();
+if (FIXED_T !== null || VIEW_PRESET) setFormed(true); // inspection URLs skip the formation
+music.play();
+if (enterFS) quietly(() => enterFS.call(root)); // browsers refuse this without a gesture; the button stays available
 requestAnimationFrame(frame);
 
-console.log('Yggdrasil ready:', {
-  branches: tree.branches.length,
-  masters: tree.masterTimelines.length,
-  bridges: tree.bridges.length,
-  filaments: filBundle.filamentCount,
-  segments: filBundle.segCount,
-  particles: filBundle.particleCount,
-  bounds: tree.bounds
-});
+}
+
+// Page lock: nothing may scroll, drag or zoom the page itself. Camera gestures use pointer events on the
+// canvas and are unaffected. The settings panel may still scroll when its content does not fit.
+(() => {
+  const mayScroll = t => {
+    const panel = t.closest?.('#settings');
+    return !!panel && panel.scrollHeight > panel.clientHeight + 1;
+  };
+  const block = e => { if (e.cancelable) e.preventDefault(); };
+  const active = { passive: false };
+  document.addEventListener('touchmove', e => {
+    if (e.touches.length === 1 && (e.target.matches?.('input[type=range]') || mayScroll(e.target))) return;
+    block(e);
+  }, active);
+  document.addEventListener('wheel', e => { if (e.ctrlKey || !mayScroll(e.target)) block(e); }, active);
+  ['gesturestart', 'gesturechange', 'dragstart'].forEach(n => document.addEventListener(n, block, active)); // Safari pinch, ghost drags
+  document.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }); // middle-click autoscroll
+  addEventListener('scroll', () => { if (scrollX || scrollY) scrollTo(0, 0); }, { passive: true });
+})();
+
+// Let the loading text paint before the (synchronous) tree generation, and initialise exactly once
+(() => {
+  let started = false;
+  const fail = msg => {
+    const l = document.getElementById('loader');
+    l.classList.remove('gone'); l.textContent = msg;
+  };
+  const boot = () => {
+    if (started) return;
+    started = true;
+    if (!window.THREE) return fail('The 3D library could not be loaded. Check the connection and reload.');
+    try { initYggdrasil(); }
+    catch (err) { console.error(err); fail('This device or browser could not start the 3D scene (WebGL).'); }
+  };
+  requestAnimationFrame(() => setTimeout(boot, 0));
 })();
 </script>
 </body>
