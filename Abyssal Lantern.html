@@ -1,0 +1,2328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Yggdrasil — Cosmic Tree of Time</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;background:#041213;overflow:hidden;color:#d6efe4;font:12px/1.4 system-ui,-apple-system,sans-serif}
+canvas{display:block;touch-action:none}
+#ui{position:fixed;left:0;right:0;bottom:0;padding:12px 14px calc(12px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;background:linear-gradient(transparent,#020b0cd9);opacity:.38;transition:opacity .35s}
+#ui:hover,#ui:focus-within{opacity:1}
+#ui.off{display:none}
+button,select{background:#041413b8;color:inherit;border:1px solid #3cd68244;border-radius:4px;padding:5px 9px;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:#58ea9699;background:#07211dcc}
+label{display:flex;gap:5px;align-items:center}
+input[type=range]{accent-color:#2fd678;width:82px;cursor:pointer}
+#seek{flex:1 1 100%;width:100%}
+#time{min-width:74px;text-align:center;font-variant-numeric:tabular-nums;opacity:.92}
+</style>
+</head>
+<body>
+<div id="ui">
+  <input type="range" id="seek" min="0" max="40" step="0.01" value="0" aria-label="Timeline">
+  <button id="play">Pause</button>
+  <button id="restart">Restart</button>
+  <span id="time">0.0 / 40.0 s</span>
+  <select id="speed" aria-label="Speed">
+    <option value="0.5">0.5×</option>
+    <option value="1" selected>1×</option>
+    <option value="2">2×</option>
+  </select>
+  <button id="cam">Free camera</button>
+  <select id="quality" aria-label="Quality">
+    <option value="0.4">Low</option>
+    <option value="0.65">Medium</option>
+    <option value="0.85">High</option>
+    <option value="1" selected>Ultra</option>
+  </select>
+  <label>Density<input type="range" id="dens" min="0.1" max="1" step="0.05" value="1"></label>
+  <label>Bloom<input type="range" id="bloom" min="0" max="1.2" step="0.05" value="0.36"></label>
+  <button id="full">Fullscreen</button>
+  <button id="shot">Screenshot</button>
+  <button id="hide">Hide controls (H)</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const TAU = Math.PI * 2;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ss = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+
+// Query parameters for visual inspection & staging
+const params = new URLSearchParams(location.search);
+const VIEW_PRESET = params.get('view'); // 'front' | 'hero' | 'side' | 'trunk' | 'canopy' | 'roots' | 'top' | 'under'
+const FIXED_T = params.has('t') ? clamp(parseFloat(params.get('t')) || 0, 0, 40) : null;
+const BLOOM_OVERRIDE = params.has('bloom') ? parseFloat(params.get('bloom')) : null;
+const DEFAULT_DENSITY = params.has('dens') ? clamp(parseFloat(params.get('dens')) || 1, 0.1, 1) : 1.0;
+if (params.get('ui') === 'off') $('ui').classList.add('off');
+
+// Deterministic PRNG (mulberry32)
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rng = mulberry32(20261226);
+const rand = (a = 0, b = 1) => a + (b - a) * rng();
+const randSign = () => rng() < 0.5 ? -1 : 1;
+
+// Fast 2D value noise for baked procedural cloud textures
+function makeNoise2D(seed) {
+  const r = mulberry32(seed);
+  const perm = new Uint8Array(512);
+  const vals = new Float32Array(256);
+  for (let i = 0; i < 256; i++) { perm[i] = i; vals[i] = r(); }
+  for (let i = 255; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    const tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp;
+  }
+  for (let i = 0; i < 256; i++) perm[i + 256] = perm[i];
+  const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
+  return (x, y) => {
+    const xi = Math.floor(x) & 255, yi = Math.floor(y) & 255;
+    const xf = x - Math.floor(x), yf = y - Math.floor(y);
+    const u = fade(xf), v = fade(yf);
+    const aa = vals[perm[perm[xi] + yi]];
+    const ab = vals[perm[perm[xi] + yi + 1]];
+    const ba = vals[perm[perm[xi + 1] + yi]];
+    const bb = vals[perm[perm[xi + 1] + yi + 1]];
+    return lerp(lerp(aa, ba, u), lerp(ab, bb, u), v);
+  };
+}
+
+function makeCloudTexture(seed, sharpness = 1.0) {
+  const size = 256;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const n1 = makeNoise2D(seed);
+  const n2 = makeNoise2D(seed + 137);
+
+  const fbm = (n, x, y) => {
+    let s = 0, a = 0.5, f = 1.0;
+    for (let o = 0; o < 5; o++) {
+      s += a * n(x * f, y * f);
+      f *= 2.04;
+      a *= 0.5;
+    }
+    return s;
+  };
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * 2 - 1;
+      const v = (y / size) * 2 - 1;
+      const r = Math.hypot(u, v);
+      const radial = Math.max(0, 1 - r);
+      const edge = radial * radial * (3 - 2 * radial);
+
+      // Domain-warped organic billow
+      const wx = fbm(n1, u * 2.2 + 4.1, v * 2.2 + 1.7);
+      const wy = fbm(n2, u * 2.2 + 9.3, v * 2.2 + 6.4);
+      const d = fbm(n1, u * 2.6 + wx * 1.4, v * 2.6 + wy * 1.4);
+      const detail = n2(u * 6.5 + wy * 2.0, v * 6.5 + wx * 2.0);
+      const wisp = clamp((d * 0.8 + detail * 0.2 - 0.24) * 1.75, 0, 1);
+      const alpha = clamp(Math.pow(wisp, sharpness) * Math.pow(edge, 0.85), 0, 1);
+
+      // Encode subtle internal light gradient in RGB so clouds have sculptural volume!
+      const shade = clamp(0.55 + 0.45 * (d * 0.75 + (0.5 - v * 0.3) * 0.35), 0, 1);
+      const idx = (y * size + x) * 4;
+      const g = Math.round(shade * 255);
+      data[idx] = g;
+      data[idx + 1] = g;
+      data[idx + 2] = g;
+      data[idx + 3] = Math.round(alpha * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// Renderer, scene, camera
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  preserveDrawingBuffer: true,
+  powerPreference: 'high-performance'
+});
+renderer.setClearColor(0x041213, 1);
+renderer.autoClear = false;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(46, 1, 0.2, 1200);
+
+// ---------------------------------------------------------------------------
+// 1. LOCAL COORDINATE FRAME (Parallel Transport / Bishop Frame)
+// ---------------------------------------------------------------------------
+function computeFrames(points) {
+  const n = points.length;
+  const T = new Array(n);
+  const N = new Array(n);
+  const B = new Array(n);
+
+  for (let i = 0; i < n; i++) {
+    const a = points[Math.max(0, i - 1)];
+    const b = points[Math.min(n - 1, i + 1)];
+    const tan = b.clone().sub(a);
+    if (tan.lengthSq() < 1e-8) tan.set(0, 1, 0);
+    T[i] = tan.normalize();
+  }
+
+  const ref = Math.abs(T[0].y) < 0.9 ? V(0, 1, 0) : V(1, 0, 0);
+  N[0] = new THREE.Vector3().crossVectors(T[0], ref).normalize();
+  B[0] = new THREE.Vector3().crossVectors(T[0], N[0]).normalize();
+
+  const axis = new THREE.Vector3();
+  const q = new THREE.Quaternion();
+  for (let i = 1; i < n; i++) {
+    axis.crossVectors(T[i - 1], T[i]);
+    const len = axis.length();
+    if (len > 1e-6) {
+      axis.divideScalar(len);
+      const ang = Math.acos(clamp(T[i - 1].dot(T[i]), -1, 1));
+      q.setFromAxisAngle(axis, ang);
+      N[i] = N[i - 1].clone().applyQuaternion(q);
+    } else {
+      N[i] = N[i - 1].clone();
+    }
+    N[i].addScaledVector(T[i], -N[i].dot(T[i]));
+    if (N[i].lengthSq() < 1e-8) {
+      const r2 = Math.abs(T[i].y) < 0.9 ? V(0, 1, 0) : V(1, 0, 0);
+      N[i].crossVectors(T[i], r2);
+    }
+    N[i].normalize();
+    B[i] = new THREE.Vector3().crossVectors(T[i], N[i]).normalize();
+  }
+  return { T, N, B };
+}
+
+function makeBranch(opts) {
+  const curve = new THREE.CatmullRomCurve3(opts.ctrlPts, false, 'centripetal', 0.5);
+  const segs = opts.samples;
+  const points = [];
+  for (let i = 0; i <= segs; i++) {
+    points.push(curve.getPoint(i / segs));
+  }
+  const frames = computeFrames(points);
+  return {
+    id: opts.id,
+    region: opts.region, // 'trunk' | 'canopy' | 'root' | 'bridge' | 'master'
+    depth: opts.depth,
+    rStart: opts.rStart,
+    rEnd: opts.rEnd,
+    orderStart: opts.orderStart,
+    orderEnd: opts.orderEnd,
+    hueSeed: opts.hueSeed ?? rng(),
+    swaySeed: opts.swaySeed ?? rng() * 100,
+    shadeSeed: opts.shadeSeed ?? rng(),
+    isDistant: !!opts.isDistant,
+    isConnector: !!opts.isConnector,
+    curve,
+    points,
+    T: frames.T,
+    N: frames.N,
+    B: frames.B,
+    length: curve.getLength(),
+    isCoreSpine: !!opts.isCoreSpine
+  };
+}
+
+function perpBasis(dir) {
+  const d = dir.clone().normalize();
+  const ref = Math.abs(d.y) < 0.9 ? V(0, 1, 0) : V(1, 0, 0);
+  const u = new THREE.Vector3().crossVectors(d, ref).normalize();
+  const v = new THREE.Vector3().crossVectors(d, u).normalize();
+  return { u, v, d };
+}
+
+function rotateDir(dir, angleYaw, anglePitch) {
+  const { u, v, d } = perpBasis(dir);
+  const radial = u.clone().multiplyScalar(Math.cos(angleYaw)).addScaledVector(v, Math.sin(angleYaw));
+  return d.clone().multiplyScalar(Math.cos(anglePitch)).addScaledVector(radial, Math.sin(anglePitch)).normalize();
+}
+
+// ---------------------------------------------------------------------------
+// 2. PROCEDURAL YGGDRASIL SKELETON (Ancient, Gnarled, Rounded Cosmic Crown)
+// ---------------------------------------------------------------------------
+function buildTreeSkeleton() {
+  const branches = [];
+  const trunkRibs = [];
+  const canopyBranches = [];
+  const rootBranches = [];
+  const primaryCanopy = [];
+  const primaryRoots = [];
+  let nextId = 0;
+
+  // MONUMENTAL ancient trunk: wide flared buttress base -> powerful thick twisting waist -> broad crown fork
+  const trunkCtrl = [
+    V(0.0, -4.5, 0.0),
+    V(0.9, 4.5, -0.4),
+    V(1.6, 13.0, -0.9),
+    V(-0.7, 21.5, 0.7),
+    V(-0.3, 29.5, 0.3)
+  ];
+  const trunkCurve = new THREE.CatmullRomCurve3(trunkCtrl);
+  const trunkRadiusAt = u => {
+    const y = lerp(-4.5, 29.5, u);
+    const knot = Math.sin(u * Math.PI * 3.1) * 0.65;
+    if (y < 10.0) {
+      const k = ss(10.0, -4.5, y);
+      return lerp(6.8, 13.6, Math.pow(k, 1.65)) + knot;
+    }
+    if (y < 19.5) {
+      const k = ss(10.0, 19.5, y);
+      return lerp(6.8, 6.2, k) + knot;
+    }
+    const k = ss(19.5, 29.5, y);
+    return lerp(6.2, 10.6, Math.pow(k, 1.15)) + knot;
+  };
+
+  // Massive core trunk spine
+  branches.push(makeBranch({
+    id: nextId++,
+    region: 'trunk',
+    depth: 0,
+    ctrlPts: trunkCtrl,
+    samples: 44,
+    rStart: 8.6,
+    rEnd: 6.4,
+    orderStart: 0.06,
+    orderEnd: 0.34,
+    hueSeed: 0.5,
+    shadeSeed: 0.75,
+    isCoreSpine: true
+  }));
+
+  // 48 intertwined twisting structural trunk strands (thick dark gnarled boles + fine winding luminous cables!)
+  const numTrunkRibs = 48;
+  for (let i = 0; i < numTrunkRibs; i++) {
+    const isMajor = (i % 3 === 0);
+    const baseAngle = (i / numTrunkRibs) * TAU + rand(-0.11, 0.11);
+    const twistDir = (i % 4 === 0) ? -1.0 : 1.0;
+    const twistTotal = rand(0.95, 1.95) * twistDir;
+    const radScale = isMajor ? rand(0.76, 1.18) : rand(0.58, 1.06);
+    const topExt = rand(-3.5, isMajor ? 13.5 : 8.0);
+    const botExt = rand(isMajor ? -7.5 : -4.5, 2.2);
+    const pts = [];
+    const steps = 14;
+    for (let k = 0; k <= steps; k++) {
+      const u = k / steps;
+      const c = trunkCurve.getPoint(u);
+      const endTuck = k === 0 ? rand(0.54, 0.98) : (k === steps ? rand(0.42, 0.92) : 1.0);
+      const flareOut = k === steps ? (topExt > 2.0 ? 1.85 : 1.18) : (k === 0 ? 1.72 : 1.0);
+      const ribWave = 1.0 + Math.sin(u * Math.PI * 2.6 + i * 1.37) * 0.17;
+      const r = trunkRadiusAt(u) * radScale * endTuck * flareOut * ribWave;
+      const a = baseAngle + u * twistTotal + Math.sin(u * Math.PI * 2.2 + i) * 0.22;
+      const yShift = k === 0 ? botExt : (k === 1 ? botExt * 0.45 : (k === steps ? topExt : (k === steps - 1 ? topExt * 0.48 : 0)));
+      pts.push(V(
+        c.x + Math.cos(a) * r,
+        c.y + yShift,
+        c.z + Math.sin(a) * r
+      ));
+    }
+    const br = makeBranch({
+      id: nextId++,
+      region: 'trunk',
+      depth: 0,
+      ctrlPts: pts,
+      samples: 36,
+      rStart: isMajor ? rand(0.85, 1.48) : rand(0.32, 0.65),
+      rEnd: isMajor ? rand(0.55, 0.98) : rand(0.22, 0.48),
+      orderStart: 0.08 + rand(0.0, 0.06),
+      orderEnd: 0.36 + rand(0.0, 0.05),
+      hueSeed: rng(),
+      shadeSeed: isMajor ? rand(0.12, 0.52) : rand(0.58, 1.0)
+    });
+    branches.push(br);
+    trunkRibs.push(br);
+  }
+
+  // Recursive canopy generator: VAST, ASYMMETRICAL, HORIZONTALLY EXPANSIVE cosmic World Tree!
+  // Reaches horizontally, diagonally, forward, and deep back into space — NOT a symmetrical leafless fan!
+  function buildCanopyCurve(origin, dir, length, depth, isApex, isSprawling) {
+    const segs = 6;
+    const pts = [origin.clone()];
+    const cur = origin.clone();
+    const d = dir.clone().normalize();
+    const stepLen = length / segs;
+    const { u: latU, v: latV } = perpBasis(d);
+    const bendPhase = rand(0, TAU);
+    const bendAmt = rand(0.16, 0.38) * (depth === 1 ? 1.05 : 1.32);
+
+    for (let k = 1; k <= segs; k++) {
+      const f = k / segs;
+      const distFromAxis = Math.hypot(cur.x, cur.z);
+      const radOut = V(cur.x, 0, cur.z);
+      if (radOut.lengthSq() > 4) {
+        radOut.normalize();
+        if (isSprawling) {
+          // Massive sweeping lateral cosmic arms travel boldly horizontally/diagonally!
+          d.addScaledVector(radOut, 0.14);
+        } else if (cur.y > 54 && distFromAxis > 38 && !isApex) {
+          d.addScaledVector(radOut, -0.04 * f);
+        } else if (depth <= 2) {
+          d.addScaledVector(radOut, 0.09);
+        }
+      }
+      // Subtle varied lift (horizontal sprawling arms stay low/sweeping, upper arms arch grandly!)
+      const upLift = isApex ? 0.14 : (isSprawling ? (0.01 + 0.02 * f) : (cur.y < 38 ? 0.05 : 0.07 + 0.04 * f));
+      d.y += upLift;
+      const wave = Math.sin(f * Math.PI * 1.75 + bendPhase) * bendAmt;
+      const wave2 = Math.cos(f * Math.PI * 1.45 + bendPhase * 1.7) * bendAmt * 0.78;
+      d.addScaledVector(latU, wave * 0.48).addScaledVector(latV, wave2 * 0.48);
+      if (isSprawling) d.y = clamp(d.y, -0.14, 0.34);
+      else if (d.y < -0.08 && cur.y < 34 && depth >= 2) d.y = -0.06;
+      else if (d.y < 0.02 && cur.y >= 34) d.y = 0.04 + rand(0.01, 0.09);
+      d.normalize();
+      cur.addScaledVector(d, stepLen * rand(0.88, 1.16));
+
+      const minFloor = isSprawling ? 17.5 : (21.5 + Math.min(distFromAxis * 0.06, 4.5));
+      if (cur.y < minFloor && depth >= 2) cur.y = minFloor + rand(0.3, 1.8);
+
+      // Enormous organic asymmetric crown envelope (~92 radius, irregular multi-lobed silhouettes!)
+      const ang = Math.atan2(cur.z, cur.x);
+      const asym = Math.sin(ang * 2.0 + 0.9) * 9.5 + Math.sin(ang * 3.0 - 0.6) * 6.8 + Math.cos(ang * 5.0 + 1.4) * 3.8;
+      const maxRAtH = 92.0 + asym;
+      if (distFromAxis > maxRAtH) {
+        const pull = (distFromAxis - maxRAtH) * 0.38;
+        cur.x -= (cur.x / distFromAxis) * pull;
+        cur.z -= (cur.z / distFromAxis) * pull;
+      }
+      const domeY = 81.5 - Math.pow(distFromAxis / 90.0, 1.48) * 36.0 + asym * 0.95;
+      if (cur.y > domeY) cur.y = lerp(cur.y, domeY, 0.48);
+      pts.push(cur.clone());
+    }
+    return { pts, endDir: d };
+  }
+
+  function growCanopy(origin, dir, length, rStart, depth, orderStart, hueSeed, swaySeed, isApex = false, isSprawling = false) {
+    const { pts, endDir } = buildCanopyCurve(origin, dir, length, depth, isApex, isSprawling);
+    const orderDur = depth === 1 ? 0.19 : depth === 2 ? 0.15 : depth === 3 ? 0.13 : 0.11;
+    const orderEnd = Math.min(0.99, orderStart + orderDur);
+    const rEnd = rStart * (depth === 1 ? 0.58 : depth === 2 ? 0.55 : depth === 3 ? 0.48 : 0.24);
+    const samples = depth === 1 ? 24 : depth === 2 ? 17 : depth === 3 ? 11 : 8;
+    const shadeSeed = depth === 1 ? rand(0.18, 0.95) : clamp(rng() * 0.85 + 0.1, 0, 1);
+
+    const br = makeBranch({
+      id: nextId++,
+      region: 'canopy',
+      depth,
+      ctrlPts: pts,
+      samples,
+      rStart,
+      rEnd,
+      orderStart,
+      orderEnd,
+      hueSeed,
+      swaySeed,
+      shadeSeed
+    });
+    branches.push(br);
+    canopyBranches.push(br);
+    if (depth === 1) primaryCanopy.push(br);
+
+    if (depth >= 4) return;
+
+    const lateralUs = depth === 1 ? [0.32, 0.62] : depth === 2 ? [0.46] : [];
+    for (let li = 0; li < lateralUs.length; li++) {
+      const lu = lateralUs[li];
+      const idx = clamp(Math.round(lu * (br.points.length - 1)), 1, br.points.length - 2);
+      const lOrigin = br.points[idx].clone();
+      const lTan = br.T[idx].clone();
+      const side = (li % 2 === 0 ? 1 : -1) * randSign();
+      const horiz = V(lTan.x, 0, lTan.z);
+      let lDir;
+      if (horiz.lengthSq() > 0.01) {
+        horiz.normalize();
+        const sideVec = V(-horiz.z * side, 0, horiz.x * side);
+        lDir = lTan.clone()
+          .multiplyScalar(0.46)
+          .addScaledVector(sideVec, rand(0.68, 0.98))
+          .add(V(0, isSprawling ? rand(-0.04, 0.24) : rand(0.08, 0.36), 0))
+          .normalize();
+      } else {
+        lDir = rotateDir(lTan, rand(0, TAU), rand(0.65, 1.05));
+      }
+      const lRad = lerp(rStart, rEnd, lu) * rand(0.56, 0.72);
+      const lLen = length * rand(0.66, 0.86) * (1 - lu * 0.14);
+      const lOrder = lerp(orderStart, orderEnd, lu);
+      const lHue = clamp(hueSeed + rand(-0.22, 0.22), 0, 1);
+      growCanopy(lOrigin, lDir, lLen, lRad, depth + 1, lOrder, lHue, swaySeed + rand(3, 9), isApex && rng() < 0.35, isSprawling && rng() < 0.55);
+    }
+
+    const tipOrigin = br.points[br.points.length - 1].clone();
+    const numChildren = (depth === 1) ? (rng() < 0.55 ? 3 : 2)
+      : (depth === 2) ? (rng() < 0.38 ? 3 : 2)
+      : 2;
+
+    const baseAz = rand(0, TAU);
+    const distR = Math.hypot(tipOrigin.x, tipOrigin.z);
+    for (let c = 0; c < numChildren; c++) {
+      const isDominant = (c === 0);
+      const pitchSpread = isDominant
+        ? rand(0.22, 0.44)
+        : rand(0.52, depth === 1 ? 0.96 : 0.86);
+      const az = baseAz + (c / numChildren) * TAU + rand(-0.44, 0.44);
+      let cDir = rotateDir(endDir, az, pitchSpread);
+
+      const radOut = V(tipOrigin.x, 0, tipOrigin.z);
+      if (radOut.lengthSq() > 4 && !isApex) {
+        radOut.normalize();
+        const outBias = isSprawling ? 0.34 : (distR < 34 ? 0.28 : 0.14);
+        cDir.addScaledVector(radOut, outBias * (isDominant ? 0.9 : 1.2));
+      }
+      cDir.y = isSprawling ? clamp(cDir.y, -0.06, 0.38) : Math.max(cDir.y + rand(0.05, isApex ? 0.24 : 0.18), 0.04);
+      cDir.normalize();
+
+      const cLen = length * (isDominant ? rand(0.76, 0.92) : rand(0.58, 0.76));
+      const cRad = rEnd * (isDominant ? rand(0.76, 0.88) : rand(0.54, 0.68));
+      const cHue = clamp(hueSeed + (isDominant ? rand(-0.10, 0.10) : rand(-0.24, 0.24)), 0, 1);
+      growCanopy(tipOrigin, cDir, cLen, cRad, depth + 1, orderEnd - 0.02, cHue, swaySeed + rand(2, 7), isApex && isDominant, isSprawling && isDominant);
+    }
+  }
+
+  // Tier 0: 8 monumental sprawling lower horizontal/diagonal arms (wide cosmic shoulders!)
+  const lowerCount = 8;
+  const lowerOffset = rand(0, TAU);
+  for (let i = 0; i < lowerCount; i++) {
+    const isHeroArm = (i === 0 || i === 3 || i === 6); // asymmetric grand reaching limbs!
+    const asymGap = (i === 2 ? 0.28 : (i === 5 ? -0.24 : 0)) + rand(-0.26, 0.26);
+    const a = lowerOffset + (i / lowerCount) * TAU + asymGap;
+    const y = rand(21.0, 27.5);
+    const u = clamp((y + 4.5) / 34, 0, 1);
+    const c = trunkCurve.getPoint(u);
+    const origin = V(c.x + Math.cos(a) * 2.8, y, c.z + Math.sin(a) * 2.8);
+    const elev = isHeroArm ? rand(0.02, 0.22) : rand(0.14, 0.36);
+    const dir = V(Math.cos(a) * Math.cos(elev), Math.sin(elev), Math.sin(a) * Math.cos(elev));
+    growCanopy(
+      origin, dir,
+      isHeroArm ? rand(25.5, 31.5) : rand(20.5, 25.5),
+      isHeroArm ? rand(2.95, 3.85) : rand(2.35, 3.15),
+      1, 0.35 + rand(0, 0.05), rng(), rng() * 100, false, isHeroArm
+    );
+  }
+
+  // Tier 1: 7 bold ascending middle primary limbs framing the glowing inner jade cavity
+  const midCount = 7;
+  const midOffset = lowerOffset + TAU / 14;
+  for (let i = 0; i < midCount; i++) {
+    const a = midOffset + (i / midCount) * TAU + rand(-0.26, 0.26);
+    const y = rand(25.5, 29.8);
+    const u = clamp((y + 4.5) / 34, 0, 1);
+    const c = trunkCurve.getPoint(u);
+    const origin = V(c.x + Math.cos(a) * 2.4, y, c.z + Math.sin(a) * 2.4);
+    const elev = rand(0.42, 0.76);
+    const dir = V(Math.cos(a) * Math.cos(elev), Math.sin(elev), Math.sin(a) * Math.cos(elev));
+    growCanopy(origin, dir, rand(18.5, 24.0), rand(2.25, 2.95), 1, 0.38 + rand(0, 0.05), rng(), rng() * 100, false, i % 3 === 0);
+  }
+
+  // Tier 2: 5 tall curving crown leaders wrapping around the backlit jade heart
+  const upperCount = 5;
+  const upperOffset = rand(0, TAU);
+  for (let i = 0; i < upperCount; i++) {
+    const a = upperOffset + (i / upperCount) * TAU + rand(-0.30, 0.30);
+    const y = rand(27.5, 30.2);
+    const c = trunkCurve.getPoint(0.96);
+    const origin = V(c.x + Math.cos(a) * 3.0, y, c.z + Math.sin(a) * 3.0);
+    const elev = rand(0.80, 1.12);
+    const dir = V(Math.cos(a) * Math.cos(elev), Math.sin(elev), Math.sin(a) * Math.cos(elev));
+    growCanopy(origin, dir, rand(16.0, 20.5), rand(1.75, 2.30), 1, 0.40 + rand(0, 0.04), rng(), rng() * 100, false, false);
+  }
+
+  // 3 soaring arched asymmetric apex leaders crowning the center
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * TAU + rand(-0.55, 0.55);
+    const c = trunkCurve.getPoint(1.0);
+    const origin = V(c.x + Math.cos(a) * 1.6, 29.0, c.z + Math.sin(a) * 1.6);
+    const elev = rand(1.12, 1.32);
+    const dir = V(Math.cos(a) * Math.cos(elev), Math.sin(elev), Math.sin(a) * Math.cos(elev));
+    growCanopy(origin, dir, rand(16.0, 20.0), rand(1.55, 2.00), 1, 0.41, rng(), rng() * 100, true, false);
+  }
+
+  // Recursive deep 3D cosmic root generator (extends forward toward camera, back into nebula, and DEEP down!)
+  function buildRootCurve(origin, dir, length, depth, isDeepTap) {
+    const segs = 6;
+    const pts = [origin.clone()];
+    const cur = origin.clone();
+    const d = dir.clone().normalize();
+    const stepLen = length / segs;
+    const phase = rand(0, TAU);
+    const gnarl = rand(0.24, 0.48);
+
+    for (let k = 1; k <= segs; k++) {
+      const f = k / segs;
+      const horiz = V(d.x, 0, d.z);
+      if (horiz.lengthSq() > 0.005) {
+        horiz.normalize();
+        const perp = V(-horiz.z, 0, horiz.x);
+        d.addScaledVector(perp, Math.sin(f * Math.PI * 2.2 + phase) * gnarl);
+        if (!isDeepTap) d.addScaledVector(horiz, depth === 1 ? 0.14 : 0.09);
+      }
+      const pull = isDeepTap ? 0.13 : (cur.y < -28 ? 0.03 : (depth === 1 ? 0.075 : 0.095));
+      d.y += Math.sin(f * Math.PI * 2.5 + phase * 1.3) * 0.11 - pull;
+      if (!isDeepTap && cur.y < -29 && Math.hypot(cur.x, cur.z) > 24 && d.y < -0.36) d.y = lerp(d.y, -0.20, 0.5);
+      if (d.y > 0.05 && Math.hypot(cur.x, cur.z) > 12) d.y = 0.03;
+      d.normalize();
+      cur.addScaledVector(d, stepLen * rand(0.86, 1.20));
+      if (Math.hypot(cur.x, cur.z) > 12 && cur.y > -0.5) cur.y = -0.5 - rand(0.2, 1.5);
+      if (cur.y < -41.0) cur.y = lerp(cur.y, -41.0, 0.55);
+      pts.push(cur.clone());
+    }
+    return { pts, endDir: d };
+  }
+
+  function growRoot(origin, dir, length, rStart, depth, orderStart, hueSeed, swaySeed, isDeepTap = false) {
+    const { pts, endDir } = buildRootCurve(origin, dir, length, depth, isDeepTap);
+    const orderDur = depth === 1 ? 0.18 : depth === 2 ? 0.15 : depth === 3 ? 0.13 : 0.12;
+    const orderEnd = Math.min(0.68, orderStart + orderDur);
+    const rEnd = rStart * (depth === 1 ? 0.56 : depth === 2 ? 0.53 : depth === 3 ? 0.46 : 0.22);
+    const samples = depth === 1 ? 22 : depth === 2 ? 15 : depth === 3 ? 10 : 8;
+
+    const br = makeBranch({
+      id: nextId++,
+      region: 'root',
+      depth,
+      ctrlPts: pts,
+      samples,
+      rStart,
+      rEnd,
+      orderStart,
+      orderEnd,
+      hueSeed,
+      swaySeed,
+      shadeSeed: rand(0.15, 0.96)
+    });
+    branches.push(br);
+    rootBranches.push(br);
+    if (depth === 1) primaryRoots.push(br);
+
+    if (depth >= 4) return;
+
+    if (depth === 1 || (depth === 2 && rng() < 0.72)) {
+      const lu = depth === 1 ? rand(0.32, 0.58) : rand(0.42, 0.66);
+      const idx = clamp(Math.round(lu * (br.points.length - 1)), 1, br.points.length - 2);
+      const lOrigin = br.points[idx].clone();
+      const lTan = br.T[idx].clone();
+      const horiz = V(lTan.x, 0, lTan.z);
+      let lDir;
+      if (horiz.lengthSq() > 0.01) {
+        horiz.normalize();
+        const side = randSign();
+        const sideVec = V(-horiz.z * side, 0, horiz.x * side);
+        lDir = lTan.clone()
+          .multiplyScalar(0.50)
+          .addScaledVector(sideVec, rand(0.58, 0.94))
+          .add(V(0, rand(-0.34, -0.06), 0))
+          .normalize();
+      } else {
+        lDir = rotateDir(lTan, rand(0, TAU), rand(0.6, 0.95));
+      }
+      growRoot(lOrigin, lDir, length * rand(0.60, 0.82), lerp(rStart, rEnd, lu) * 0.62, depth + 1, lerp(orderStart, orderEnd, lu), rng(), swaySeed + rand(3, 8), isDeepTap && rng() < 0.5);
+    }
+
+    const tipOrigin = br.points[br.points.length - 1].clone();
+    const numChildren = (depth === 1 && rng() < 0.48) ? 3 : 2;
+    const baseAz = rand(0, TAU);
+    for (let c = 0; c < numChildren; c++) {
+      const isDom = c === 0;
+      const az = baseAz + (c / numChildren) * TAU + rand(-0.44, 0.44);
+      let cDir = rotateDir(endDir, az, isDom ? rand(0.22, 0.46) : rand(0.48, 0.86));
+      const radOut = V(tipOrigin.x, 0, tipOrigin.z);
+      if (radOut.lengthSq() > 4 && !isDeepTap) {
+        radOut.normalize();
+        cDir.addScaledVector(radOut, 0.22);
+      }
+      cDir.y = Math.min(cDir.y - rand(0.05, 0.14), -0.04);
+      cDir.normalize();
+      growRoot(
+        tipOrigin,
+        cDir,
+        length * (isDom ? rand(0.72, 0.90) : rand(0.54, 0.74)),
+        rEnd * (isDom ? 0.78 : 0.56),
+        depth + 1,
+        orderEnd - 0.02,
+        clamp(hueSeed + rand(-0.2, 0.2), 0, 1),
+        swaySeed + rand(2, 7),
+        isDeepTap && isDom
+      );
+    }
+  }
+
+  // Tier 0: 14 massive gnarled buttress roots with bold foreground (+Z), background (-Z), and asymmetric reach!
+  const buttressCount = 14;
+  const rootOffset = rand(0, TAU);
+  for (let i = 0; i < buttressCount; i++) {
+    const a = rootOffset + (i / buttressCount) * TAU + rand(-0.24, 0.24);
+    const origin = V(Math.cos(a) * rand(2.8, 5.2), rand(0.0, 4.2), Math.sin(a) * rand(2.8, 5.2));
+    // Strong elevation diversity: shallow sweeping arms + mid plunging + dramatic foreground/back roots!
+    const dep = (i % 3 === 0) ? rand(0.46, 0.78) : rand(0.18, 0.44);
+    const dir = V(Math.cos(a) * Math.cos(dep), -Math.sin(dep), Math.sin(a) * Math.cos(dep));
+    growRoot(origin, dir, (i % 4 === 0) ? rand(21.0, 26.5) : rand(15.0, 21.5), rand(2.55, 3.75), 1, 0.05 + rand(0, 0.06), rng(), rng() * 100, false);
+  }
+
+  // Tier 1: 7 deep plunging structural roots (some curving boldly forward & back into abyss!)
+  for (let i = 0; i < 7; i++) {
+    const a = rootOffset + TAU / 14 + (i / 7) * TAU + rand(-0.26, 0.26);
+    const origin = V(Math.cos(a) * rand(1.8, 3.6), rand(-2.5, 0.5), Math.sin(a) * rand(1.8, 3.6));
+    const dep = rand(0.62, 1.02);
+    const dir = V(Math.cos(a) * Math.cos(dep), -Math.sin(dep), Math.sin(a) * Math.cos(dep));
+    growRoot(origin, dir, rand(14.5, 20.5), rand(1.85, 2.65), 1, 0.07 + rand(0, 0.05), rng(), rng() * 100, i % 2 === 0);
+  }
+
+  // Tier 2: 5 steep cosmic anchor taproots plunging deep into emerald clouds (y -> -40!)
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * TAU + rand(-0.4, 0.4);
+    const origin = V(Math.cos(a) * rand(0.8, 2.2), rand(-3.5, -1.5), Math.sin(a) * rand(0.8, 2.2));
+    const dep = rand(1.06, 1.34);
+    const dir = V(Math.cos(a) * Math.cos(dep), -Math.sin(dep), Math.sin(a) * Math.cos(dep));
+    growRoot(origin, dir, rand(13.0, 17.5), rand(1.45, 2.05), 1, 0.08, rng(), rng() * 100, true);
+  }
+
+  // Continuous Master Timeline strands flowing Root -> Trunk -> Canopy
+  const masterTimelines = [];
+  for (let i = 0; i < 76; i++) {
+    const pr = primaryRoots[i % primaryRoots.length];
+    const pc = primaryCanopy[i % primaryCanopy.length];
+    const rib = trunkRibs[i % trunkRibs.length];
+    const pts = [];
+    for (let k = Math.min(pr.points.length - 1, Math.round((pr.points.length - 1) * rand(0.65, 1.0))); k >= 2; k -= 3) {
+      pts.push(pr.points[k].clone().add(V(rand(-0.7, 0.7), rand(-0.4, 0.4), rand(-0.7, 0.7))));
+    }
+    for (let k = 1; k < rib.points.length - 1; k += 5) {
+      pts.push(rib.points[k].clone().add(V(rand(-0.7, 0.7), 0, rand(-0.7, 0.7))));
+    }
+    const maxK = Math.min(pc.points.length - 1, Math.round((pc.points.length - 1) * rand(0.75, 1.0)));
+    for (let k = 2; k <= maxK; k += 3) {
+      pts.push(pc.points[k].clone().add(V(rand(-0.7, 0.7), rand(-0.55, 0.55), rand(-0.7, 0.7))));
+    }
+    masterTimelines.push(makeBranch({
+      id: nextId++,
+      region: 'master',
+      depth: 0,
+      ctrlPts: pts,
+      samples: 44,
+      rStart: rand(0.28, 0.62),
+      rEnd: rand(0.22, 0.50),
+      orderStart: 0.14,
+      orderEnd: 0.72,
+      hueSeed: rng()
+    }));
+  }
+
+  // Interconnected cosmic timeline pathways reconnecting separated limbs across the crown & roots!
+  const bridges = [];
+  const structuralBridges = [];
+  function addBridgesFromPool(pool, count, maxDist, minDist, rRange, lift, isCanopy) {
+    const eligible = pool.filter(br => br.depth <= 2);
+    if (eligible.length < 2) return;
+    let added = 0, tries = 0;
+    while (added < count && tries < count * 45) {
+      tries++;
+      const a = eligible[Math.floor(rng() * eligible.length)];
+      const b = eligible[Math.floor(rng() * eligible.length)];
+      if (a.id === b.id) continue;
+      const ua = rand(0.26, 0.90), ub = rand(0.26, 0.90);
+      const ia = Math.min(a.points.length - 1, Math.round(ua * (a.points.length - 1)));
+      const ib = Math.min(b.points.length - 1, Math.round(ub * (b.points.length - 1)));
+      const pa = a.points[ia], pb = b.points[ib];
+      const dist = pa.distanceTo(pb);
+      if (dist < minDist || dist > maxDist) continue;
+      const mid = pa.clone().lerp(pb, 0.5);
+      mid.add(V(rand(-3.2, 3.2), lift + rand(-1.8, 2.6), rand(-3.2, 3.2)));
+      const m1 = pa.clone().lerp(mid, 0.55).addScaledVector(a.T[ia], rand(1.0, 3.2));
+      const m2 = pb.clone().lerp(mid, 0.55).addScaledVector(b.T[ib], rand(-3.2, -1.0));
+      const isThickArc = isCanopy && added < 48;
+      const r0 = isThickArc ? rand(0.42, 0.85) : rand(rRange[0], rRange[1]);
+      const br = makeBranch({
+        id: nextId++,
+        region: isCanopy ? 'canopy' : 'root',
+        depth: isThickArc ? 2 : 3,
+        ctrlPts: [pa.clone(), m1, mid, m2, pb.clone()],
+        samples: 14,
+        rStart: r0,
+        rEnd: r0 * rand(0.65, 1.0),
+        orderStart: Math.min(a.orderEnd, b.orderEnd) - 0.04,
+        orderEnd: Math.max(a.orderEnd, b.orderEnd) + 0.06,
+        hueSeed: (a.hueSeed + b.hueSeed) * 0.5,
+        shadeSeed: rand(0.25, 0.95),
+        isConnector: true
+      });
+      bridges.push(br);
+      if (isThickArc) structuralBridges.push(br);
+      added++;
+    }
+  }
+  addBridgesFromPool(canopyBranches, 230, 32.0, 5.0, [0.12, 0.30], 1.8, true);
+  addBridgesFromPool(rootBranches, 110, 26.0, 4.2, [0.12, 0.28], -1.0, false);
+
+  // Far-reaching outer timeline tendrils peeling off selected branches into distant cosmic clouds!
+  const extenders = [];
+  const realmAnchors = [];
+  const outerCanopy = canopyBranches.filter(br => br.depth === 3 || br.depth === 4);
+  for (let i = 0; i < 42 && outerCanopy.length > 0; i++) {
+    const src = outerCanopy[Math.floor(rng() * outerCanopy.length)];
+    const p0 = src.points[src.points.length - 1].clone();
+    const rad = V(p0.x, 0, p0.z);
+    if (rad.lengthSq() < 280) continue; // only outer rim!
+    rad.normalize();
+    const dir = src.T[src.T.length - 1].clone().lerp(rad, 0.65).normalize();
+    dir.y = clamp(dir.y * 0.5 + rand(-0.18, 0.26), -0.22, 0.42);
+    dir.normalize();
+    const pts = [p0.clone()];
+    const cur = p0.clone();
+    const len = rand(18, 36);
+    for (let s = 1; s <= 5; s++) {
+      const f = s / 5;
+      dir.x += Math.sin(f * 4.2 + i) * 0.20;
+      dir.z += Math.cos(f * 3.8 + i * 1.4) * 0.20;
+      dir.y += Math.sin(f * 3.1 + i * 0.7) * 0.14;
+      dir.normalize();
+      cur.addScaledVector(dir, len / 5);
+      pts.push(cur.clone());
+    }
+    const br = makeBranch({
+      id: nextId++,
+      region: 'canopy',
+      depth: 4,
+      ctrlPts: pts,
+      samples: 14,
+      rStart: rand(0.14, 0.26),
+      rEnd: 0.05,
+      orderStart: clamp(src.orderEnd - 0.03, 0.72, 0.90),
+      orderEnd: 1.0,
+      hueSeed: src.hueSeed,
+      shadeSeed: rand(0.45, 0.95),
+      isConnector: true
+    });
+    extenders.push(br);
+    if (realmAnchors.length < 7 && i % 5 === 0) {
+      realmAnchors.push({ pos: cur.clone(), order: 0.86, hue: src.hueSeed });
+    }
+  }
+  const outerRoots = rootBranches.filter(br => br.depth === 3 || br.depth === 4);
+  for (let i = 0; i < 24 && outerRoots.length > 0; i++) {
+    const src = outerRoots[Math.floor(rng() * outerRoots.length)];
+    const p0 = src.points[src.points.length - 1].clone();
+    const rad = V(p0.x, 0, p0.z);
+    if (rad.lengthSq() < 220) continue;
+    rad.normalize();
+    const dir = src.T[src.T.length - 1].clone().lerp(rad, 0.55).normalize();
+    dir.y = clamp(dir.y - 0.15, -0.65, -0.05);
+    dir.normalize();
+    const pts = [p0.clone()];
+    const cur = p0.clone();
+    const len = rand(14, 28);
+    for (let s = 1; s <= 4; s++) {
+      dir.x += Math.sin(s * 1.4 + i) * 0.22;
+      dir.z += Math.cos(s * 1.2 + i) * 0.22;
+      dir.normalize();
+      cur.addScaledVector(dir, len / 4);
+      pts.push(cur.clone());
+    }
+    extenders.push(makeBranch({
+      id: nextId++,
+      region: 'root',
+      depth: 4,
+      ctrlPts: pts,
+      samples: 11,
+      rStart: rand(0.14, 0.25),
+      rEnd: 0.05,
+      orderStart: clamp(src.orderEnd - 0.03, 0.50, 0.72),
+      orderEnd: 0.90,
+      hueSeed: src.hueSeed,
+      shadeSeed: rand(0.45, 0.95),
+      isConnector: true
+    }));
+  }
+
+  // Subtle distant branching cosmic echoes suspended deep in the far nebula (multidimensional depth!)
+  const distantEchoes = [];
+  const echoSpecs = [
+    { pos: V(-122, 16, -125), scale: 0.85, hue: 0.65 },
+    { pos: V(130, 26, -145),  scale: 0.92, hue: 0.45 },
+    { pos: V(-88, 62, -160),  scale: 0.72, hue: 0.78 },
+    { pos: V(95, -24, -130),  scale: 0.68, hue: 0.30 },
+    { pos: V(-14, 72, -175),  scale: 0.76, hue: 0.60 }
+  ];
+  for (const es of echoSpecs) {
+    const baseDir = V(rand(-0.35, 0.35), rand(0.75, 1.0), rand(-0.2, 0.2)).normalize();
+    const spawnEcho = (orig, d, len, r, dep) => {
+      const pts = [orig.clone()];
+      const cur = orig.clone();
+      const dd = d.clone();
+      for (let s = 1; s <= 4; s++) {
+        dd.x += rand(-0.25, 0.25); dd.y += rand(-0.1, 0.22); dd.z += rand(-0.2, 0.2); dd.normalize();
+        cur.addScaledVector(dd, len / 4);
+        pts.push(cur.clone());
+      }
+      distantEchoes.push(makeBranch({
+        id: nextId++,
+        region: dep === 0 ? 'trunk' : 'canopy',
+        depth: dep + 2,
+        ctrlPts: pts,
+        samples: 9,
+        rStart: r,
+        rEnd: r * 0.45,
+        orderStart: 0.65,
+        orderEnd: 0.96,
+        hueSeed: es.hue,
+        shadeSeed: 0.35,
+        isDistant: true
+      }));
+      if (dep < 2) {
+        const forks = dep === 0 ? 3 : 2;
+        for (let k = 0; k < forks; k++) {
+          spawnEcho(cur, rotateDir(dd, rand(0, TAU), rand(0.35, 0.85)), len * 0.72, r * 0.62, dep + 1);
+        }
+      }
+    };
+    spawnEcho(es.pos, baseDir, 22 * es.scale, 1.6 * es.scale, 0);
+  }
+
+  let minY = Infinity, maxY = -Infinity, maxR = 0, canopyMaxR = 0, rootMaxR = 0;
+  for (const br of branches) {
+    for (const p of br.points) {
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+      const r = Math.hypot(p.x, p.z);
+      if (r > maxR) maxR = r;
+      if (br.region === 'canopy' && r > canopyMaxR) canopyMaxR = r;
+      if (br.region === 'root' && r > rootMaxR) rootMaxR = r;
+    }
+  }
+
+  return {
+    branches,
+    trunkRibs,
+    canopyBranches,
+    rootBranches,
+    primaryCanopy,
+    primaryRoots,
+    masterTimelines,
+    bridges,
+    structuralBridges,
+    extenders,
+    distantEchoes,
+    realmAnchors,
+    bounds: { minY, maxY, maxR, canopyMaxR, rootMaxR }
+  };
+}
+
+const tree = buildTreeSkeleton();
+window.__treeBounds = tree.bounds;
+const centerY = (tree.bounds.minY + tree.bounds.maxY) * 0.5;
+const fullHeight = tree.bounds.maxY - tree.bounds.minY;
+const fullWidth = Math.max(tree.bounds.canopyMaxR, tree.bounds.rootMaxR) * 2;
+const heroDist = Math.max(198, fullHeight * 1.62, fullWidth * 1.15);
+
+// ---------------------------------------------------------------------------
+// 3. LOKI SEASON 2 YGGDRASIL COLOR PALETTE (True Emerald, Deep Navy-Violet, Soft Lavender)
+// ---------------------------------------------------------------------------
+// Trunk: deep forest green -> jade -> vivid emerald -> warm yellow-green core!
+const C_TRUNK_SHADOW = new THREE.Color('#041c0f');
+const C_TRUNK_FOREST = new THREE.Color('#0c5426');
+const C_TRUNK_JADE   = new THREE.Color('#19963f');
+const C_TRUNK_EMER   = new THREE.Color('#3ed658');
+const C_TRUNK_LIME   = new THREE.Color('#b6f86e'); // warm yellow-green heart!
+
+// Roots: dark forest shadows -> deep emerald green -> luminous leaf-emerald (ZERO cyan/purple!)
+const C_ROOT_DARK = new THREE.Color('#03150b');
+const C_ROOT_DEEP = new THREE.Color('#073619');
+const C_ROOT_MID  = new THREE.Color('#106e2e');
+const C_ROOT_EMER = new THREE.Color('#22b444');
+const C_ROOT_HIGH = new THREE.Color('#5ee05c');
+
+// Canopy: emerald -> subtle muted teal -> deep royal blue -> rich cosmic violet -> dusty lavender -> rare soft rose!
+const C_CAN_0 = new THREE.Color('#1b9446'); // inner emerald green
+const C_CAN_1 = new THREE.Color('#1b6e68'); // subtle forest-teal transition
+const C_CAN_2 = new THREE.Color('#235494'); // deep cerulean-navy blue
+const C_CAN_3 = new THREE.Color('#3144a0'); // royal indigo-blue
+const C_CAN_4 = new THREE.Color('#583ca0'); // deep cosmic violet
+const C_CAN_5 = new THREE.Color('#7d4ca8'); // soft mystic purple-lavender
+const C_CAN_6 = new THREE.Color('#a45c92'); // subtle dusty rose-magenta accent ONLY!
+
+function multiLerp(stops, t, out) {
+  t = clamp(t, 0, 1);
+  const seg = t * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(seg));
+  return out.copy(stops[i]).lerp(stops[i + 1], seg - i);
+}
+
+const _cTmp = new THREE.Color();
+function sampleColor(region, pos, hueSeed, isCore = false) {
+  const y = pos.y;
+  const r = Math.hypot(pos.x, pos.z);
+
+  if (region === 'trunk') {
+    const h = clamp((y + 3.0) / 30.0, 0, 1);
+    // Brightest warm yellow-green heart concentrated right inside the mid-trunk!
+    const corePulse = Math.exp(-Math.pow((y - 13.5) / 11.5, 2.0)) * (1.0 - ss(1.5, 6.2, r));
+    const t = isCore
+      ? clamp(0.45 + corePulse * 0.55, 0, 1)
+      : clamp(0.18 + h * 0.42 + corePulse * 0.42 + (hueSeed - 0.5) * 0.28, 0, 1);
+    multiLerp([C_TRUNK_SHADOW, C_TRUNK_FOREST, C_TRUNK_JADE, C_TRUNK_EMER, C_TRUNK_LIME], t, _cTmp);
+    return _cTmp.clone();
+  }
+
+  if (region === 'root') {
+    // Rich emerald near trunk core -> deeper forest shadows & jade veins outward
+    const distNorm = clamp(r / 48.0 * 0.65 + clamp(-y / 24.0, 0, 1) * 0.45, 0, 1);
+    const bright = clamp((1.0 - distNorm) * 0.72 + hueSeed * 0.42 - 0.14, 0, 1);
+    multiLerp([C_ROOT_DARK, C_ROOT_DEEP, C_ROOT_MID, C_ROOT_EMER, C_ROOT_HIGH], bright, _cTmp);
+    return _cTmp.clone();
+  }
+
+  // Smooth natural continuity across root -> trunk -> inner crown -> outer blue/violet canopy!
+  if (y < 2.0) {
+    return sampleColor('root', pos, hueSeed, false);
+  }
+  if (y < 24.5 && r < 15.0) {
+    const tc = sampleColor('trunk', pos, hueSeed, isCore);
+    if (r > 6.5) {
+      const k = ss(6.5, 15.0, r);
+      const outC = y < 16.0 ? sampleColor('root', pos, hueSeed, false) : C_CAN_1.clone();
+      tc.lerp(outC, k * 0.78);
+    }
+    return tc;
+  }
+
+  // Canopy: keep inner branches green/teal, middle rich royal blue, outer violet & dusty lavender; rose only sparingly!
+  const rn = clamp((r - 5.0) / 48.0, 0, 1);
+  const hn = clamp((y - 24.0) / 44.0, 0, 1);
+  const trunkGuard = ss(6.0, 16.0, Math.hypot(r, Math.max(0, y - 26.0) * 0.85));
+  const rawT = (rn * 0.72 + hn * 0.42) * (0.30 + 0.70 * trunkGuard);
+  const accentCap = (hueSeed > 0.78 && rawT > 0.62) ? 1.0 : 0.86;
+  const t = clamp(rawT + (hueSeed - 0.5) * 0.22, 0, accentCap);
+  multiLerp([C_CAN_0, C_CAN_1, C_CAN_2, C_CAN_3, C_CAN_4, C_CAN_5, C_CAN_6], t, _cTmp);
+  return _cTmp.clone();
+}
+
+function toLinearRGB(c) {
+  return [
+    Math.pow(clamp(c.r, 0, 1), 2.2),
+    Math.pow(clamp(c.g, 0, 1), 2.2),
+    Math.pow(clamp(c.b, 0, 1), 2.2)
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// 4. SHARED UNIFORMS & LIVING NON-REPETITIVE MOTION SHADER
+// ---------------------------------------------------------------------------
+const uni = {
+  uTime: { value: 0 },
+  uGrow: { value: 1 },
+  uNebulaGather: { value: 1 },
+  uCoreSpark: { value: 1 },
+  uTreeLight: { value: 1 },
+  uPx: { value: 1 },
+  uCamPos: { value: V(0, 20, 140) },
+  uCamRight: { value: V(1, 0, 0) },
+  uCamUp: { value: V(0, 1, 0) },
+  uAspect: { value: 16 / 9 }
+};
+
+// Continuous smooth spatial displacement field so parent-child joints stay 100% LOCKED (zero tearing!)
+const SWAY_GLSL = `
+vec3 treeSway(vec3 p, float t, float regionCode, float seed) {
+  float h = clamp((p.y + 4.0) / 76.0, 0.0, 1.0);
+  float r = length(p.xz);
+  float td = t - r * 0.065 - h * 0.75;
+  float amp = regionCode < 0.5
+    ? 0.22
+    : (regionCode < 1.5
+      ? (0.58 * h + 0.022 * r)
+      : (0.34 * clamp(-p.y / 24.0, 0.0, 1.0) + 0.010 * r));
+
+  // Spatially continuous irrational wave field (independent regions move differently, joints never break!)
+  float wx = sin(td * 0.29 + p.y * 0.075 + p.z * 0.055) * 0.62
+           + sin(td * 0.53 + p.x * 0.065 - p.z * 0.045) * 0.38;
+  float wy = cos(td * 0.23 + p.x * 0.060 + p.z * 0.060) * 0.34;
+  float wz = cos(td * 0.37 + p.y * 0.060 - p.x * 0.050) * 0.60
+           + sin(td * 0.61 + p.z * 0.075 + p.y * 0.040) * 0.40;
+  float breath = 1.0 + 0.008 * sin(t * 0.27 + h * 1.6);
+  p.xz *= breath;
+  return p + vec3(wx, wy, wz) * amp;
+}
+`;
+
+// Atmospheric depth fog blending toward moody dark emerald-navy cosmic haze
+const FOG_GLSL = `
+vec3 applyCosmicFog(vec3 col, float dist, float y) {
+  float fog = clamp((dist - 120.0) / 145.0, 0.0, 0.58);
+  vec3 haze = mix(vec3(0.002, 0.013, 0.010), vec3(0.003, 0.008, 0.022), smoothstep(12.0, 56.0, y));
+  return mix(col, haze, fog);
+}
+`;
+
+// ---------------------------------------------------------------------------
+// 5. LAYER A: FULL-SCREEN PROCEDURAL COSMIC NEBULA BACKDROP (Never pure black!)
+// ---------------------------------------------------------------------------
+const bgScene = new THREE.Scene();
+const bgCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const bgMat = new THREE.ShaderMaterial({
+  uniforms: uni,
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `
+    uniform float uTime, uNebulaGather, uCoreSpark, uTreeLight, uAspect;
+    uniform vec3 uCamRight, uCamUp;
+    varying vec2 vUv;
+
+    float hash(vec2 p) {
+      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+    }
+    float vnoise(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+        f.y
+      );
+    }
+    float fbm(vec2 p) {
+      float s = 0.0, a = 0.5;
+      mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+      for (int i = 0; i < 5; i++) {
+        s += a * vnoise(p);
+        p = rot * p * 2.02 + vec2(1.7, 9.2);
+        a *= 0.5;
+      }
+      return s;
+    }
+
+    void main() {
+      vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
+      float t = uTime * 0.018;
+      // Gentle camera-direction parallax across the vast cosmic dimension
+      vec2 par = vec2(uCamRight.z, -uCamUp.z) * 0.25;
+      vec2 uv = p * 2.1 + par;
+
+      // Domain-warped cosmic nebula formations
+      vec2 q = vec2(fbm(uv + vec2(t, -t * 0.6)), fbm(uv + vec2(5.2 - t * 0.4, 1.3 + t * 0.5)));
+      vec2 r = vec2(fbm(uv + 2.4 * q + vec2(1.7 + t * 0.7, 9.2)), fbm(uv + 2.4 * q + vec2(8.3, 2.8 - t * 0.5)));
+      float cloud1 = fbm(uv + 2.1 * r);
+      float cloud2 = fbm(uv * 1.45 - 1.5 * q + vec2(3.1, 4.7));
+
+      // Multi-layer cosmic dust rift (subtle diagonal blue-violet nebula band across upper cosmos!)
+      float riftBand = exp(-pow((p.y - 0.18 - p.x * 0.24) * 2.1, 2.0));
+      float vGrad = smoothstep(-0.52, 0.65, p.y);
+      vec3 abyssBase = mix(vec3(0.0022, 0.0110, 0.0088), vec3(0.0025, 0.0074, 0.0172), vGrad);
+      vec3 emerCloud = vec3(0.0056, 0.0360, 0.0220) * pow(cloud1, 1.46);
+      vec3 tealCloud = vec3(0.0044, 0.0255, 0.0330) * pow(cloud2, 1.72);
+      vec3 navyCloud = vec3(0.0062, 0.0135, 0.0440) * pow(cloud1 * 0.55 + cloud2 * 0.55, 1.85) * vGrad;
+      vec3 violetRift = vec3(0.0105, 0.0065, 0.0285) * pow(cloud2, 1.65) * riftBand * vGrad;
+      float troughs = smoothstep(0.18, 0.72, cloud1);
+
+      float gather = 0.28 + 0.72 * uNebulaGather;
+      vec3 col = abyssBase + (emerCloud * 1.28 + tealCloud * 0.92 + navyCloud * 1.18 + violetRift * 1.15) * gather * (0.46 + 0.78 * troughs);
+
+      // Dramatic illumination cast outward by the living emerald trunk heart onto nearby clouds!
+      float dHeart = length((p - vec2(0.0, -0.06)) * vec2(1.06, 1.26));
+      float dCrown = length((p - vec2(0.0, 0.14)) * vec2(0.95, 1.22));
+      float trunkGlow = exp(-dHeart * dHeart * 7.2) * (0.24 + 0.76 * uCoreSpark);
+      float crownHaze = exp(-dCrown * dCrown * 5.8) * uTreeLight;
+      // Warm emerald mist illuminated by trunk & roots
+      col += vec3(0.012, 0.072, 0.030) * trunkGlow * (0.45 + 0.95 * cloud1);
+      // Soft focused pale jade-teal celestial mist behind inner crown cavity
+      col += vec3(0.017, 0.065, 0.056) * crownHaze * (0.45 + 0.85 * cloud2);
+      // Moody cosmic violet-blue atmosphere behind outer canopy dome
+      float dOuter = length((p - vec2(0.0, 0.16)) * vec2(0.68, 0.96));
+      col += vec3(0.012, 0.009, 0.038) * exp(-dOuter * dOuter * 3.0) * uTreeLight * smoothstep(0.26, 0.78, cloud1);
+
+      // Deep dark chiaroscuro framing banks along left/right/lower corners (still retains subtle teal-emerald texture)
+      float cornerDark = smoothstep(0.34, 1.02, length(p * vec2(0.88, 1.04))) * (0.45 + 0.50 * cloud2);
+      col *= (1.0 - cornerDark * 0.56);
+
+      // Multi-depth distant stars (dense faint dusty stars + rare crisp brighter tinted stars)
+      vec2 sg = vUv * vec2(220.0 * uAspect, 220.0);
+      vec2 si = floor(sg), sf = fract(sg) - 0.5;
+      float sr = hash(si);
+      if (sr > 0.989) {
+        float d = length(sf - vec2(hash(si + 3.1) - 0.5, hash(si + 7.7) - 0.5) * 0.52);
+        float twinkle = 0.62 + 0.38 * sin(uTime * (0.9 + sr * 3.2) + sr * 90.0);
+        float vis = (1.0 - smoothstep(0.42, 0.80, cloud1)) * gather;
+        float mag = smoothstep(0.989, 0.9992, sr);
+        col += mix(vec3(0.42, 0.82, 0.66), vec3(0.62, 0.68, 0.98), hash(si + 1.9)) * exp(-d * d * (95.0 - mag * 35.0)) * twinkle * vis * (0.14 + 0.42 * mag);
+      }
+
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+  depthWrite: false,
+  depthTest: false
+});
+bgScene.add(new THREE.Mesh(new THREE.PlaneBufferGeometry(2, 2), bgMat));
+
+// ---------------------------------------------------------------------------
+// 6. DARK ORGANIC SILHOUETTE CORES (Creates real shadows, gaps & 3D occlusion!)
+// ---------------------------------------------------------------------------
+function buildDarkOrganicCores() {
+  const pos = [], norm = [], col = [], meta = []; // meta: (uAlong, alphaFade, order, regionCode)
+  const radSegs = { 0: 12, 1: 10, 2: 7, 3: 5, 4: 4 };
+
+  const coreList = tree.branches.concat(tree.structuralBridges);
+  for (const br of coreList) {
+    if (br.region === 'bridge') continue;
+    const sides = br.isConnector ? 5 : (radSegs[br.depth] ?? 4);
+    const pts = br.points;
+    const regCode = br.region === 'trunk' ? 0 : (br.region === 'root' ? 2 : 1);
+    const radMult = br.isCoreSpine ? 0.64 : br.region === 'trunk' ? 0.66 : (br.depth === 1 ? 0.70 : (br.depth === 2 ? 0.64 : (br.depth === 3 ? 0.54 : 0.42)));
+
+    const rings = [];
+    for (let i = 0; i < pts.length; i++) {
+      const u = i / (pts.length - 1);
+      // Smoothly taper outer twigs all the way to a delicate point (ZERO blunt chopped cylinders!)
+      const tipTaper = br.depth >= 4 ? (1.0 - u * 0.86) : (br.depth === 3 ? (1.0 - u * 0.35) : (br.isConnector ? Math.sin(u * Math.PI) * 0.65 + 0.35 : 1.0));
+      const r = Math.max(0.03, lerp(br.rStart, br.rEnd, u) * radMult * tipTaper);
+      const tipFade = br.depth >= 4 ? ss(1.0, 0.15, u) * 0.78 : (br.depth === 3 ? ss(1.0, 0.45, u) * 0.90 + 0.10 : (br.isConnector ? Math.sin(u * Math.PI) * 0.85 : 1.0));
+      const p = pts[i], nrm = br.N[i], bin = br.B[i];
+      const ord = lerp(br.orderStart, br.orderEnd, u);
+      const baseC = sampleColor(br.region, p, br.hueSeed, br.isCoreSpine);
+      // Rich branch-by-branch contrast: some boughs stay dark solid silhouettes, others shimmer!
+      const shadeContrast = 0.55 + 0.78 * (br.shadeSeed ?? 0.5);
+      const [cr, cg, cb] = toLinearRGB(baseC.clone().multiplyScalar((br.region === 'root' ? 0.17 : (br.region === 'trunk' ? 0.21 : 0.16)) * shadeContrast));
+      const ring = [];
+      for (let s = 0; s <= sides; s++) {
+        const a = (s / sides) * TAU;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const nx = nrm.x * ca + bin.x * sa;
+        const ny = nrm.y * ca + bin.y * sa;
+        const nz = nrm.z * ca + bin.z * sa;
+        ring.push([p.x + nx * r, p.y + ny * r, p.z + nz * r, nx, ny, nz, cr, cg, cb, u, ord, tipFade]);
+      }
+      rings.push(ring);
+    }
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const r0 = rings[i], r1 = rings[i + 1];
+      for (let s = 0; s < sides; s++) {
+        const a = r0[s], b = r0[s + 1], c = r1[s], d = r1[s + 1];
+        for (const v of [a, b, c, b, d, c]) {
+          pos.push(v[0], v[1], v[2]);
+          norm.push(v[3], v[4], v[5]);
+          col.push(v[6], v[7], v[8]);
+          meta.push(v[9], v[11], v[10], regCode);
+        }
+      }
+    }
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  g.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aMeta', new THREE.Float32BufferAttribute(meta, 4));
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: uni,
+    vertexShader: `
+      uniform float uTime;
+      attribute vec3 aColor;
+      attribute vec4 aMeta;
+      varying vec3 vColor, vNormalView, vViewDir;
+      varying float vU, vFade, vOrder, vDist, vWorldY;
+      ${SWAY_GLSL}
+      void main() {
+        vec3 p = treeSway(position, uTime, aMeta.w, 0.0);
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mv.xyz);
+        vColor = aColor;
+        vU = aMeta.x;
+        vFade = aMeta.y;
+        vOrder = aMeta.z;
+        vDist = -mv.z;
+        vWorldY = p.y;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime, uGrow;
+      varying vec3 vColor, vNormalView, vViewDir;
+      varying float vU, vFade, vOrder, vDist, vWorldY;
+      ${FOG_GLSL}
+      void main() {
+        // Dark organic wood solidifies softly *behind* the leading luminous filament weave (zero blunt stubs!)
+        if (vOrder + 0.02 > uGrow) discard;
+        float tip = smoothstep(vOrder + 0.025, vOrder + 0.125, uGrow);
+        float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+        float rim = pow(max(1.0 - ndv, 0.0), 2.4);
+        float vein = 0.5 + 0.5 * sin(vU * 22.0 - uTime * 1.4);
+        vec3 c = vColor * (0.48 + 0.42 * ndv) + vColor * rim * (1.35 + 0.80 * vein);
+        c = applyCosmicFog(c, vDist, vWorldY);
+        gl_FragColor = vec4(c, tip * vFade * 0.94);
+      }
+    `,
+    transparent: true,
+    depthWrite: true,
+    side: THREE.FrontSide
+  });
+
+  const m = new THREE.Mesh(g, mat);
+  m.frustumCulled = false;
+  m.renderOrder = 3;
+  return m;
+}
+
+// ---------------------------------------------------------------------------
+// 7. SOFT VOLUMETRIC TRUNK HEART & INNER CROWN GLOW (Additive Veined Glow)
+// ---------------------------------------------------------------------------
+function buildVolumetricGlowCores() {
+  const pos = [], norm = [], col = [], meta = [];
+  const radSegs = { 0: 10, 1: 7 };
+
+  for (const br of tree.branches) {
+    if (br.depth > 1 || br.region === 'bridge') continue;
+    const sides = radSegs[br.depth];
+    const pts = br.points;
+    const regCode = br.region === 'trunk' ? 0 : (br.region === 'root' ? 2 : 1);
+    const baseOpacity = br.isCoreSpine ? 0.14
+      : br.region === 'trunk' ? 0.068
+      : br.region === 'canopy' ? 0.042
+      : 0.062;
+    const radMult = br.isCoreSpine ? 1.05 : br.region === 'trunk' ? 0.94 : 0.86;
+
+    const rings = [];
+    for (let i = 0; i < pts.length; i++) {
+      const u = i / (pts.length - 1);
+      const endFade = Math.min(ss(0.0, 0.14, u), ss(1.0, 0.72, u));
+      const r = Math.max(0.14, lerp(br.rStart, br.rEnd, u)) * radMult;
+      const p = pts[i], nrm = br.N[i], bin = br.B[i];
+      const [cr, cg, cb] = toLinearRGB(sampleColor(br.region, p, br.hueSeed, br.isCoreSpine));
+      const ord = lerp(br.orderStart, br.orderEnd, u);
+      const fadeU = br.depth === 1 ? (1.0 - 0.55 * u) * endFade : endFade;
+      const ring = [];
+      for (let s = 0; s <= sides; s++) {
+        const a = (s / sides) * TAU;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const nx = nrm.x * ca + bin.x * sa;
+        const ny = nrm.y * ca + bin.y * sa;
+        const nz = nrm.z * ca + bin.z * sa;
+        ring.push([p.x + nx * r, p.y + ny * r, p.z + nz * r, nx, ny, nz, cr, cg, cb, u, a, baseOpacity * fadeU, ord]);
+      }
+      rings.push(ring);
+    }
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const r0 = rings[i], r1 = rings[i + 1];
+      for (let s = 0; s < sides; s++) {
+        const a = r0[s], b = r0[s + 1], c = r1[s], d = r1[s + 1];
+        for (const v of [a, b, c, b, d, c]) {
+          pos.push(v[0], v[1], v[2]);
+          norm.push(v[3], v[4], v[5]);
+          col.push(v[6], v[7], v[8]);
+          meta.push(v[9], v[10], v[11], v[12]);
+        }
+      }
+    }
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  g.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aMeta', new THREE.Float32BufferAttribute(meta, 4));
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: uni,
+    vertexShader: `
+      uniform float uTime;
+      attribute vec3 aColor;
+      attribute vec4 aMeta;
+      varying vec3 vColor, vNormalView, vViewDir;
+      varying float vU, vAngle, vAlpha, vOrder;
+      ${SWAY_GLSL}
+      void main() {
+        float rc = position.y < 0.0 ? 2.0 : (position.y > 23.0 ? 1.0 : 0.0);
+        vec3 p = treeSway(position, uTime, rc, aMeta.y * 5.0);
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mv.xyz);
+        vColor = aColor;
+        vU = aMeta.x; vAngle = aMeta.y; vAlpha = aMeta.z; vOrder = aMeta.w;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime, uGrow;
+      varying vec3 vColor, vNormalView, vViewDir;
+      varying float vU, vAngle, vAlpha, vOrder;
+      void main() {
+        float show = smoothstep(vOrder, vOrder + 0.07, uGrow);
+        float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+        float falloff = pow(max(ndv, 0.0), 2.1);
+        // Sculpted braided upward flowing veins leaving visible darker gaps between streams!
+        float v1 = 0.5 + 0.5 * sin(vAngle * 6.0 + vU * 20.0 - uTime * 1.15);
+        float v2 = 0.5 + 0.5 * sin(vAngle * -9.0 + vU * 30.0 - uTime * 1.72 + 1.8);
+        float veins = pow(v1 * 0.58 + v2 * 0.42, 2.6);
+        float pulse = 0.8 + 0.35 * sin(vU * 10.0 - uTime * 1.35);
+        vec3 c = vColor * (0.65 + 1.25 * veins) * pulse;
+        float a = show * vAlpha * falloff * (0.18 + 0.95 * veins);
+        if (a < 0.002) discard;
+        gl_FragColor = vec4(c * a, 1.0);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide
+  });
+
+  const m = new THREE.Mesh(g, mat);
+  m.frustumCulled = false;
+  m.renderOrder = 4;
+  return m;
+}
+
+// ---------------------------------------------------------------------------
+// 8. LOCAL-FRAME LUMINOUS FILAMENTS & FLOWING ENERGY PARTICLES
+// ---------------------------------------------------------------------------
+function buildFilamentsAndParticles() {
+  const filaments = [];
+
+  function addBundle(br, count, stepSkip, radScale, brightBase) {
+    const pts = br.points;
+    const maxI = pts.length - 1;
+    const regCode = br.region === 'trunk' ? 0 : (br.region === 'root' ? 2 : 1);
+
+    for (let f = 0; f < count; f++) {
+      const phi0 = rand(0, TAU);
+      // Push outer strands away from core to keep crisp dark gaps & sculptural thickness!
+      const radialFrac = lerp(0.55, 1.08, Math.pow(rng(), 0.72)) * radScale;
+      const twist = rand(-3.0, 3.0) * (br.region === 'trunk' ? 1.45 : 0.95);
+      const waveFreq = rand(5.0, 14.0);
+      const wavePh = rand(0, TAU);
+      const waveAmp = (br.depth >= 3 ? 0.16 : 0.10) * radScale;
+      const bright = brightBase * rand(0.50, 1.35);
+      const ph = rand(0, 100);
+      const fHue = clamp(br.hueSeed + rand(-0.14, 0.14), 0, 1);
+
+      const verts = [];
+      for (let i = 0; i <= maxI; i += stepSkip) {
+        const u = i / maxI;
+        const p = pts[i], nrm = br.N[i], bin = br.B[i];
+        const a = phi0 + u * twist + Math.sin(u * waveFreq + wavePh) * 0.48;
+        const rLocal = lerp(br.rStart, br.rEnd, Math.pow(u, 0.92)) * radialFrac;
+        const wobble = Math.sin(u * waveFreq * 1.35 + wavePh * 1.3) * waveAmp;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const rr = rLocal + wobble;
+        const vx = p.x + (nrm.x * ca + bin.x * sa) * rr;
+        const vy = p.y + (nrm.y * ca + bin.y * sa) * rr;
+        const vz = p.z + (nrm.z * ca + bin.z * sa) * rr;
+        const [cr, cg, cb] = toLinearRGB(sampleColor(br.region, V(vx, vy, vz), fHue, br.isCoreSpine));
+        verts.push({
+          x: vx, y: vy, z: vz,
+          r: cr, g: cg, b: cb,
+          ord: lerp(br.orderStart, br.orderEnd, u),
+          reg: regCode,
+          bright,
+          ph,
+          swaySeed: br.swaySeed,
+          u
+        });
+      }
+      if (maxI % stepSkip !== 0) {
+        const i = maxI;
+        const p = pts[i], nrm = br.N[i], bin = br.B[i];
+        const a = phi0 + twist;
+        const rr = br.rEnd * radialFrac;
+        const vx = p.x + (nrm.x * Math.cos(a) + bin.x * Math.sin(a)) * rr;
+        const vy = p.y + (nrm.y * Math.cos(a) + bin.y * Math.sin(a)) * rr;
+        const vz = p.z + (nrm.z * Math.cos(a) + bin.z * Math.sin(a)) * rr;
+        const [cr, cg, cb] = toLinearRGB(sampleColor(br.region, V(vx, vy, vz), fHue, br.isCoreSpine));
+        verts.push({ x: vx, y: vy, z: vz, r: cr, g: cg, b: cb, ord: br.orderEnd, reg: regCode, bright, ph, swaySeed: br.swaySeed, u: 1.0 });
+      }
+      if (verts.length >= 2) filaments.push(verts);
+    }
+  }
+
+  // Batched luminous strands wrapping every branch's exact local Bishop frame (+ structural contrast!)
+  for (const br of tree.branches) {
+    const contrast = 0.55 + 0.85 * (br.shadeSeed ?? 0.6);
+    if (br.isCoreSpine) {
+      addBundle(br, 120, 2, 0.94, 0.088);
+    } else if (br.region === 'trunk') {
+      addBundle(br, 14, 2, 1.05, 0.072 * contrast);
+    } else if (br.region === 'canopy') {
+      if (br.depth === 1)      addBundle(br, 18, 2, 1.06, 0.130 * contrast);
+      else if (br.depth === 2) addBundle(br, 9,  2, 1.10, 0.175 * contrast);
+      else if (br.depth === 3) addBundle(br, 4,  2, 1.14, 0.245 * contrast);
+      else                     addBundle(br, 3,  2, 1.18, 0.320 * contrast);
+    } else if (br.region === 'root') {
+      if (br.depth === 1)      addBundle(br, 16, 2, 1.06, 0.132 * contrast);
+      else if (br.depth === 2) addBundle(br, 8,  2, 1.10, 0.165 * contrast);
+      else if (br.depth === 3) addBundle(br, 4,  2, 1.14, 0.195 * contrast);
+      else                     addBundle(br, 3,  2, 1.18, 0.220 * contrast);
+    }
+  }
+
+  for (const br of tree.masterTimelines) addBundle(br, 2, 1, 1.0, 0.130);
+  for (const br of tree.bridges)         addBundle(br, 2, 2, 1.04, 0.145);
+  for (const br of tree.extenders)       addBundle(br, 2, 2, 1.06, 0.135);
+  for (const br of tree.distantEchoes)   addBundle(br, 1, 2, 1.0, 0.042);
+
+  // Shuffle so Density slider thins uniformly
+  for (let i = filaments.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [filaments[i], filaments[j]] = [filaments[j], filaments[i]];
+  }
+
+  const lPos = [], lCol = [], lMeta = [], lExtra = []; // extra: (u, swaySeed)
+  const filVertPrefix = [0];
+  const p0 = [], p1 = [], p2 = [], pCol = [], pMeta = [], pSeed = [];
+
+  for (let fi = 0; fi < filaments.length; fi++) {
+    const f = filaments[fi];
+    const len = f.length;
+    for (let k = 0; k < len - 1; k++) {
+      const a = f[k], b = f[k + 1];
+      lPos.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      lCol.push(a.r, a.g, a.b, b.r, b.g, b.b);
+      lMeta.push(a.ord, a.reg, a.bright, a.ph, b.ord, b.reg, b.bright, b.ph);
+      lExtra.push(a.u, a.swaySeed, b.u, b.swaySeed);
+    }
+    filVertPrefix.push(lPos.length / 3);
+
+    if (len >= 3) {
+      const spanStep = len >= 14 ? 4 : (len >= 7 ? 3 : 2);
+      const emitChance = len >= 12 ? 0.85 : (len >= 6 ? 0.62 : 0.40);
+      for (let k = 0; k < len - 2; k += spanStep) {
+        if (rng() > emitChance) continue;
+        const kMid = Math.min(len - 1, k + Math.max(1, Math.floor(spanStep * 0.65)));
+        const kEnd = Math.min(len - 1, k + Math.max(2, spanStep + 1));
+        const a = f[k], m = f[kMid], b = f[kEnd];
+        const reverse = (a.reg === 2 && rng() < 0.78);
+        const s0 = reverse ? b : a, s1 = m, s2 = reverse ? a : b;
+        p0.push(s0.x, s0.y, s0.z);
+        p1.push(s1.x, s1.y, s1.z);
+        p2.push(s2.x, s2.y, s2.z);
+        pCol.push(s1.r * 1.18, s1.g * 1.18, s1.b * 1.18);
+        pMeta.push(s1.ord, s1.reg, rng(), rng() * 100.0);
+        pSeed.push(s1.swaySeed);
+      }
+    }
+  }
+
+  // Shuffle particles uniformly
+  const numPts = p0.length / 3;
+  const pOrder = Array.from({ length: numPts }, (_, i) => i);
+  for (let i = numPts - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [pOrder[i], pOrder[j]] = [pOrder[j], pOrder[i]];
+  }
+  const sp0 = new Float32Array(p0.length);
+  const sp1 = new Float32Array(p1.length);
+  const sp2 = new Float32Array(p2.length);
+  const spC = new Float32Array(pCol.length);
+  const spM = new Float32Array(pMeta.length);
+  const spS = new Float32Array(numPts);
+  for (let i = 0; i < numPts; i++) {
+    const src = pOrder[i];
+    for (let k = 0; k < 3; k++) {
+      sp0[i * 3 + k] = p0[src * 3 + k];
+      sp1[i * 3 + k] = p1[src * 3 + k];
+      sp2[i * 3 + k] = p2[src * 3 + k];
+      spC[i * 3 + k] = pCol[src * 3 + k];
+    }
+    for (let k = 0; k < 4; k++) spM[i * 4 + k] = pMeta[src * 4 + k];
+    spS[i] = pSeed[src];
+  }
+
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position', new THREE.Float32BufferAttribute(lPos, 3));
+  lg.setAttribute('aColor', new THREE.Float32BufferAttribute(lCol, 3));
+  lg.setAttribute('aMeta', new THREE.Float32BufferAttribute(lMeta, 4));
+  lg.setAttribute('aExtra', new THREE.Float32BufferAttribute(lExtra, 2));
+
+  const lineMat = new THREE.ShaderMaterial({
+    uniforms: uni,
+    vertexShader: `
+      uniform float uTime, uGrow;
+      attribute vec3 aColor;
+      attribute vec4 aMeta;
+      attribute vec2 aExtra;
+      varying vec3 vColor;
+      varying float vAlpha, vDist, vWorldY;
+      ${SWAY_GLSL}
+      void main() {
+        vec3 p = treeSway(position, uTime, aMeta.y, aExtra.y);
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        vDist = -mv.z;
+        vWorldY = p.y;
+
+        // Progressive growth right along every individual filament + glowing living weave tip!
+        float show = smoothstep(aMeta.x, aMeta.x + 0.055, uGrow);
+        float tipDist = (uGrow - aMeta.x - 0.025) / 0.032;
+        float leadTip = exp(-tipDist * tipDist) * step(uGrow, 1.02);
+        // Continuous upward energy wave: roots -> trunk -> crown!
+        float flowCoord = p.y * 0.16 + length(p.xz) * (aMeta.y > 1.5 ? -0.10 : 0.10);
+        float wave = pow(0.5 + 0.5 * sin(flowCoord * 2.2 - uTime * 1.45 + aMeta.w * 0.15), 8.0);
+        float pulse = pow(0.5 + 0.5 * sin(aExtra.x * 16.0 + (aMeta.y > 1.5 ? 1.0 : -1.0) * uTime * 2.1 + aMeta.w), 12.0);
+        float shimmer = 0.80 + 0.24 * sin(uTime * 1.15 + aMeta.w * 2.7);
+        float lum = aMeta.z * shimmer * (0.88 + wave * 0.65 + pulse * 1.05 + leadTip * 2.6);
+
+        // Trunk pulse adds warm subtle yellow-green glow!
+        vec3 crest = aMeta.y < 0.5
+          ? vec3(0.58, 0.98, 0.38)
+          : (aMeta.y > 1.5 ? vec3(0.20, 0.92, 0.44) : aColor * 1.50 + vec3(0.08, 0.10, 0.18));
+        vColor = mix(aColor, crest, clamp(wave * 0.32 + pulse * 0.38 + leadTip * 0.72, 0.0, 0.85));
+        vAlpha = show * lum;
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vColor;
+      varying float vAlpha, vDist, vWorldY;
+      ${FOG_GLSL}
+      void main() {
+        // Gentle atmospheric fade for distant filaments behind the crown
+        float depthFade = 1.0 - clamp((vDist - 120.0) / 140.0, 0.0, 0.50);
+        vec3 c = vColor * (vAlpha * depthFade);
+        gl_FragColor = vec4(c, 1.0);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  const lineMesh = new THREE.LineSegments(lg, lineMat);
+  lineMesh.frustumCulled = false;
+  lineMesh.renderOrder = 5;
+
+  const pg = new THREE.BufferGeometry();
+  pg.setAttribute('position', new THREE.BufferAttribute(sp0, 3));
+  pg.setAttribute('aP1', new THREE.BufferAttribute(sp1, 3));
+  pg.setAttribute('aP2', new THREE.BufferAttribute(sp2, 3));
+  pg.setAttribute('aColor', new THREE.BufferAttribute(spC, 3));
+  pg.setAttribute('aMeta', new THREE.BufferAttribute(spM, 4));
+  pg.setAttribute('aSeed', new THREE.BufferAttribute(spS, 1));
+
+  const ptMat = new THREE.ShaderMaterial({
+    uniforms: uni,
+    vertexShader: `
+      uniform float uTime, uGrow, uPx;
+      attribute vec3 aP1, aP2, aColor;
+      attribute vec4 aMeta;
+      attribute float aSeed;
+      varying vec3 vColor;
+      varying float vAlpha;
+      ${SWAY_GLSL}
+      void main() {
+        float speed = 0.16 + fract(aMeta.w * 0.37) * 0.28;
+        float f = fract(uTime * speed + aMeta.w * 0.01);
+        float inv = 1.0 - f;
+        vec3 p = inv * inv * position + 2.0 * inv * f * aP1 + f * f * aP2;
+        p = treeSway(p, uTime, aMeta.y, aSeed);
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+
+        float show = smoothstep(aMeta.x, aMeta.x + 0.07, uGrow);
+        float arcFade = sin(f * 3.14159265);
+        float sparkle = step(0.89, aMeta.z);
+        float isTrunk = 1.0 - step(0.5, aMeta.y);
+        float baseSize = (1.6 + 2.0 * pow(aMeta.z, 2.4) + sparkle * (isTrunk > 0.5 ? 0.9 : 1.9));
+        gl_PointSize = clamp(uPx * baseSize * (64.0 / max(-mv.z, 7.0)), 1.1 * uPx, (isTrunk > 0.5 ? 5.5 : 9.8) * uPx);
+
+        float intensity = (0.44 + 0.68 * sparkle * (1.0 - isTrunk * 0.4)) * (0.76 + 0.24 * sin(uTime * 2.4 + aMeta.w));
+        vec3 crest = aMeta.y < 1.5 ? aColor * 1.35 + vec3(0.10, 0.14, 0.08) : vec3(0.32, 0.92, 0.45);
+        vColor = mix(aColor, crest, sparkle * 0.45);
+        vAlpha = show * arcFade * intensity;
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vColor;
+      varying float vAlpha;
+      void main() {
+        vec2 uv = gl_PointCoord - 0.5;
+        float r2 = dot(uv, uv) * 4.0;
+        if (r2 > 1.0) discard;
+        gl_FragColor = vec4(vColor * vAlpha * exp(-r2 * 5.0) * (1.0 - r2), 1.0);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  const ptMesh = new THREE.Points(pg, ptMat);
+  ptMesh.frustumCulled = false;
+  ptMesh.renderOrder = 6;
+
+  // Faint drifting cosmic energy motes across the nebula
+  const dustN = 1100;
+  const dPos = new Float32Array(dustN * 3);
+  const dCol = new Float32Array(dustN * 3);
+  const dMeta = new Float32Array(dustN * 3);
+  for (let i = 0; i < dustN; i++) {
+    const rad = rand(22, 130);
+    const th = rand(0, TAU);
+    const y = rand(-34, 88);
+    dPos[i * 3] = Math.cos(th) * rad;
+    dPos[i * 3 + 1] = y;
+    dPos[i * 3 + 2] = Math.sin(th) * rad;
+    const region = y < 0 ? 'root' : (y > 26 ? 'canopy' : 'trunk');
+    const [cr, cg, cb] = toLinearRGB(sampleColor(region, V(dPos[i * 3], y, dPos[i * 3 + 2]), rng(), false));
+    dCol[i * 3] = cr; dCol[i * 3 + 1] = cg; dCol[i * 3 + 2] = cb;
+    dMeta[i * 3] = rand(0.9, 2.5);
+    dMeta[i * 3 + 1] = rand(0.08, 0.24);
+    dMeta[i * 3 + 2] = rand(0, 100);
+  }
+  const dg = new THREE.BufferGeometry();
+  dg.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
+  dg.setAttribute('aColor', new THREE.BufferAttribute(dCol, 3));
+  dg.setAttribute('aMeta', new THREE.BufferAttribute(dMeta, 3));
+  const dustMat = new THREE.ShaderMaterial({
+    uniforms: uni,
+    vertexShader: `
+      uniform float uTime, uPx;
+      attribute vec3 aColor, aMeta;
+      varying vec3 vColor;
+      varying float vAlpha;
+      void main() {
+        vec3 p = position;
+        p.y += sin(uTime * 0.13 + aMeta.z) * 1.8;
+        p.x += cos(uTime * 0.10 + aMeta.z * 1.3) * 1.4;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = clamp(uPx * aMeta.x * (64.0 / max(-mv.z, 8.0)), 1.0 * uPx, 5.2 * uPx);
+        vColor = aColor;
+        vAlpha = aMeta.y * (0.60 + 0.40 * sin(uTime * 0.75 + aMeta.z));
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vColor;
+      varying float vAlpha;
+      void main() {
+        vec2 uv = gl_PointCoord - 0.5;
+        float r2 = dot(uv, uv) * 4.0;
+        if (r2 > 1.0) discard;
+        gl_FragColor = vec4(vColor * vAlpha * exp(-r2 * 4.4), 1.0);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  const dustMesh = new THREE.Points(dg, dustMat);
+  dustMesh.frustumCulled = false;
+  dustMesh.renderOrder = 7;
+
+  return {
+    lineMesh, lg, filVertPrefix, filamentCount: filaments.length, segCount: lPos.length / 6,
+    ptMesh, pg, particleCount: numPts,
+    dustMesh
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 9. VOLUMETRIC NEBULA CLOUDS (Backlit Halo, Canopy Mist, Roots, Dark Framing!)
+// ---------------------------------------------------------------------------
+const cloudTexA = makeCloudTexture(101, 0.95);
+const cloudTexB = makeCloudTexture(577, 1.15);
+
+function buildCloudLayer(specs, blending, renderOrder, useTreeGrowth = true) {
+  // Instanced/batched billboard quads via single draw call per layer!
+  const count = specs.length;
+  const pos = new Float32Array(count * 12);
+  const uv = new Float32Array(count * 8);
+  const offset = new Float32Array(count * 12); // corner offset (sx, sy)
+  const col = new Float32Array(count * 12);
+  const meta = new Float32Array(count * 16); // (alpha, rot, speed, order)
+  const idx = new Uint32Array(count * 6);
+
+  const corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+  const uvs = [[0, 0], [1, 0], [1, 1], [0, 1]];
+
+  for (let i = 0; i < count; i++) {
+    const s = specs[i];
+    const [cr, cg, cb] = toLinearRGB(new THREE.Color(s.color));
+    for (let c = 0; c < 4; c++) {
+      const v = i * 4 + c;
+      pos[v * 3] = s.x; pos[v * 3 + 1] = s.y; pos[v * 3 + 2] = s.z;
+      uv[v * 2] = uvs[c][0]; uv[v * 2 + 1] = uvs[c][1];
+      offset[v * 3] = corners[c][0] * s.size;
+      offset[v * 3 + 1] = corners[c][1] * (s.sizeY ?? s.size);
+      offset[v * 3 + 2] = 0;
+      col[v * 3] = cr; col[v * 3 + 1] = cg; col[v * 3 + 2] = cb;
+      meta[v * 4] = s.alpha;
+      meta[v * 4 + 1] = s.rot;
+      meta[v * 4 + 2] = s.seed;
+      meta[v * 4 + 3] = s.order;
+    }
+    const b = i * 6, v0 = i * 4;
+    idx[b] = v0; idx[b + 1] = v0 + 1; idx[b + 2] = v0 + 2;
+    idx[b + 3] = v0; idx[b + 4] = v0 + 2; idx[b + 5] = v0 + 3;
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('aOffset', new THREE.BufferAttribute(offset, 3));
+  g.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('aMeta', new THREE.BufferAttribute(meta, 4));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      tCloud: { value: blending === THREE.AdditiveBlending ? cloudTexA : cloudTexB },
+      uTime: uni.uTime,
+      uGrow: uni.uGrow,
+      uTreeLight: uni.uTreeLight,
+      uNebulaGather: uni.uNebulaGather,
+      uCamRight: uni.uCamRight,
+      uCamUp: uni.uCamUp,
+      uUseGrowth: { value: useTreeGrowth ? 1.0 : 0.0 }
+    },
+    vertexShader: `
+      uniform float uTime;
+      uniform vec3 uCamRight, uCamUp;
+      attribute vec3 aOffset, aColor;
+      attribute vec4 aMeta;
+      varying vec2 vUv;
+      varying vec3 vColor;
+      varying float vAlpha, vOrder;
+      void main() {
+        float ang = aMeta.y + sin(uTime * 0.08 + aMeta.z) * 0.14;
+        float ca = cos(ang), sa = sin(ang);
+        vec2 ro = vec2(aOffset.x * ca - aOffset.y * sa, aOffset.x * sa + aOffset.y * ca);
+        vec3 drift = vec3(
+          sin(uTime * 0.11 + aMeta.z * 1.7) * 1.8,
+          cos(uTime * 0.09 + aMeta.z * 1.1) * 1.2,
+          0.0
+        );
+        vec3 world = position + drift + uCamRight * ro.x + uCamUp * ro.y;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(world, 1.0);
+        vUv = uv;
+        vColor = aColor;
+        vAlpha = aMeta.x * (0.82 + 0.18 * sin(uTime * 0.27 + aMeta.z));
+        vOrder = aMeta.w;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D tCloud;
+      uniform float uGrow, uTreeLight, uNebulaGather, uUseGrowth;
+      varying vec2 vUv;
+      varying vec3 vColor;
+      varying float vAlpha, vOrder;
+      void main() {
+        vec4 tex = texture2D(tCloud, vUv);
+        float show = uUseGrowth > 0.5
+          ? smoothstep(vOrder - 0.08, vOrder + 0.18, uGrow) * (0.25 + 0.75 * uTreeLight)
+          : (0.42 + 0.58 * uNebulaGather);
+        float a = tex.a * vAlpha * show;
+        if (a < 0.004) discard;
+        vec3 c = vColor * (0.72 + 0.45 * tex.r);
+        gl_FragColor = vec4(c * ${blending === THREE.AdditiveBlending ? 'a' : '1.0'}, ${blending === THREE.AdditiveBlending ? '1.0' : 'a'});
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending
+  });
+
+  const m = new THREE.Mesh(g, mat);
+  m.frustumCulled = false;
+  m.renderOrder = renderOrder;
+  return m;
+}
+
+function buildCosmicClouds() {
+  const grp = new THREE.Group();
+
+  // 1. Wide backlit atmospheric nebula clouds (moody deep emerald-green, teal & blue-violet!)
+  const backSpecs = [];
+  for (let i = 0; i < 48; i++) {
+    const x = rand(-165, 165);
+    const y = rand(-52, 112);
+    const z = rand(-115, -24);
+    const isHigh = y > 28;
+    const color = isHigh
+      ? (rng() < 0.45 ? '#12284a' : (rng() < 0.78 ? '#1d2258' : '#2a2252'))
+      : (rng() < 0.65 ? '#072a1c' : '#08292e');
+    backSpecs.push({ x, y, z, size: rand(56, 108), sizeY: rand(42, 76), color, alpha: rand(0.28, 0.48), rot: rand(0, TAU), seed: rng() * 100, order: 0.0 });
+  }
+  grp.add(buildCloudLayer(backSpecs, THREE.NormalBlending, 0, false));
+
+  // Subtle nebulous realm-like atmospheric pockets tucked beside distant outer timeline branches!
+  const realmSpecs = tree.realmAnchors.map((ra, idx) => ({
+    x: ra.pos.x, y: ra.pos.y, z: ra.pos.z - 8,
+    size: rand(22, 34), sizeY: rand(18, 28),
+    color: idx % 2 === 0 ? '#2b4f8c' : '#4a3d88',
+    alpha: 0.20, rot: rand(0, TAU), seed: 120 + idx * 17, order: ra.order
+  }));
+  if (realmSpecs.length) grp.add(buildCloudLayer(realmSpecs, THREE.AdditiveBlending, 2, true));
+
+  // 2. Signature Loki S2 pale jade-emerald crown heart halo + monumental golden-emerald trunk river (drawn at renderOrder 2 behind dark boughs!)
+  const haloSpecs = [
+    { x: 0,  y: 42, z: -15, size: 48, sizeY: 44, color: '#42cca0', alpha: 0.34, rot: rand(0, TAU), seed: 11, order: 0.44 },
+    { x: -5, y: 46, z: -18, size: 58, sizeY: 46, color: '#2b8698', alpha: 0.18, rot: rand(0, TAU), seed: 27, order: 0.50 },
+    { x: 0,  y: 14, z: -9,  size: 40, sizeY: 46, color: '#2bb852', alpha: 0.28, rot: rand(0, TAU), seed: 59, order: 0.10 },
+    { x: 0,  y: 12, z: 5.5, size: 17, sizeY: 38, color: '#b4fc6a', alpha: 0.20, rot: 0.0, seed: 73, order: 0.08 },
+    { x: -2, y: -5, z: -10, size: 56, sizeY: 34, color: '#16843d', alpha: 0.24, rot: rand(0, TAU), seed: 89, order: 0.04 }
+  ];
+  grp.add(buildCloudLayer(haloSpecs, THREE.AdditiveBlending, 2, true));
+
+  // 3. Painterly billowing cosmic cloud puffs woven through inner-teal -> outer royal blue/violet/lavender dome!
+  const canopyAdd = [];
+  const canopyMist = [];
+  for (const br of tree.canopyBranches) {
+    if (br.depth === 1 || (br.depth === 2 && rng() < 0.88) || (br.depth === 3 && rng() < 0.62)) {
+      const u = rand(0.45, 0.99);
+      const idx = Math.min(br.points.length - 1, Math.round(u * (br.points.length - 1)));
+      const p = br.points[idx];
+      const r = Math.hypot(p.x, p.z);
+      const distFactor = clamp((r - 12) / 38, 0, 1);
+      const size = br.depth === 1 ? rand(22, 34) : (br.depth === 2 ? rand(22, 34) : rand(18, 28));
+      const ord = lerp(br.orderStart, br.orderEnd, u);
+
+      let mistHex;
+      const pick = rng();
+      if (r < 22 && p.y < 46) mistHex = pick < 0.58 ? '#1e6e62' : '#1e5078';
+      else if (pick < 0.36)   mistHex = '#2a4d94';
+      else if (pick < 0.68)   mistHex = '#4b3f9a';
+      else if (pick < 0.88)   mistHex = '#6d50a4';
+      else                    mistHex = '#925c92';
+
+      // Keep inner mist slightly sheer so the luminous jade crown heart silhouettes dark inner boughs!
+      const innerSheer = (r < 20 && p.y < 46) ? 0.65 : 1.0;
+      canopyMist.push({
+        x: p.x + rand(-3.0, 3.0), y: p.y + rand(-2.2, 3.0), z: p.z + rand(-3.0, 3.0),
+        size: size * 1.18, sizeY: size * rand(0.80, 1.10),
+        color: mistHex, alpha: rand(0.24, 0.42) * innerSheer * (0.78 + 0.35 * distFactor),
+        rot: rand(0, TAU), seed: rng() * 100, order: ord
+      });
+
+      if (rng() < 0.36) {
+        const hiHex = pick < 0.40 ? '#5072c4' : (pick < 0.80 ? '#8462c4' : '#b274a8');
+        canopyAdd.push({
+          x: p.x + rand(-2.2, 2.2), y: p.y + rand(-1.8, 2.2), z: p.z + rand(-1.8, 2.5),
+          size: size * 0.88, sizeY: size * 0.78,
+          color: hiHex, alpha: rand(0.06, 0.13),
+          rot: rand(0, TAU), seed: rng() * 100, order: ord
+        });
+      }
+    }
+  }
+  // Root-merging dark emerald & luminous green mist puffs
+  const rootMist = [];
+  for (const br of tree.rootBranches) {
+    if (br.depth <= 2 && rng() < 0.78) {
+      const idx = Math.min(br.points.length - 1, Math.round(rand(0.4, 0.92) * (br.points.length - 1)));
+      const p = br.points[idx];
+      rootMist.push({
+        x: p.x + rand(-2.0, 2.0), y: p.y + rand(-1.5, 1.5), z: p.z + rand(-2.0, 2.0),
+        size: rand(18, 30), sizeY: rand(11, 20),
+        color: rng() < 0.58 ? '#0a331d' : '#125a2e',
+        alpha: rand(0.22, 0.40), rot: rand(0, TAU), seed: rng() * 100,
+        order: br.orderStart + 0.08
+      });
+    }
+  }
+  grp.add(buildCloudLayer(canopyMist, THREE.NormalBlending, 1, true));
+  grp.add(buildCloudLayer(canopyAdd, THREE.AdditiveBlending, 6, true));
+  grp.add(buildCloudLayer(rootMist, THREE.NormalBlending, 1, true));
+
+  // 4. Bold DARK foreground framing cloud banks (signature Loki S2 monumental chiaroscuro framing deeper roots!)
+  const fgSpecs = [
+    { x: -86, y: 14,  z: 42, size: 78, sizeY: 56, color: '#020909', alpha: 0.92, rot: 0.4, seed: 3, order: 0 },
+    { x: -94, y: -12, z: 48, size: 92, sizeY: 64, color: '#010707', alpha: 0.95, rot: 1.7, seed: 8, order: 0 },
+    { x: -58, y: -34, z: 44, size: 74, sizeY: 48, color: '#020a08', alpha: 0.86, rot: 2.3, seed: 13, order: 0 },
+    { x: 82,  y: -18, z: 46, size: 88, sizeY: 62, color: '#010808', alpha: 0.92, rot: 0.9, seed: 21, order: 0 },
+    { x: 58,  y: -36, z: 44, size: 72, sizeY: 46, color: '#020a08', alpha: 0.84, rot: 2.8, seed: 34, order: 0 },
+    { x: 102, y: 18,  z: 36, size: 70, sizeY: 56, color: '#02080d', alpha: 0.72, rot: 1.1, seed: 55, order: 0 },
+    { x: -98, y: 74,  z: 28, size: 78, sizeY: 52, color: '#02090e', alpha: 0.56, rot: 2.0, seed: 71, order: 0 },
+    { x: 100, y: 68,  z: 28, size: 76, sizeY: 52, color: '#020810', alpha: 0.52, rot: 0.3, seed: 88, order: 0 },
+    { x: 0,   y: -48, z: 48, size: 152, sizeY: 44, color: '#020a08', alpha: 0.78, rot: 0.0, seed: 94, order: 0 }
+  ];
+  grp.add(buildCloudLayer(fgSpecs, THREE.NormalBlending, 8, false));
+
+  return grp;
+}
+
+// Assemble full cosmic Yggdrasil scene
+const cloudGroup = buildCosmicClouds();
+scene.add(cloudGroup);
+const darkCoreMesh = buildDarkOrganicCores();
+scene.add(darkCoreMesh);
+const glowCoreMesh = buildVolumetricGlowCores();
+scene.add(glowCoreMesh);
+const filBundle = buildFilamentsAndParticles();
+scene.add(filBundle.lineMesh);
+scene.add(filBundle.ptMesh);
+scene.add(filBundle.dustMesh);
+
+// ---------------------------------------------------------------------------
+// 10. SILKY MULTI-SCALE HDR BLOOM (Preserves dark nebula + fine filaments!)
+// ---------------------------------------------------------------------------
+const defaultBloom = BLOOM_OVERRIDE !== null ? BLOOM_OVERRIDE : 0.36;
+$('bloom').value = defaultBloom;
+let bloomStrength = defaultBloom;
+
+function makeRT(w, h) {
+  return new THREE.WebGLRenderTarget(Math.max(2, w), Math.max(2, h), {
+    type: THREE.HalfFloatType,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: false,
+    stencilBuffer: false
+  });
+}
+function makeFSQuad(mat) {
+  const s = new THREE.Scene();
+  const c = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  s.add(new THREE.Mesh(new THREE.PlaneBufferGeometry(2, 2), mat));
+  return { scene: s, camera: c, mat };
+}
+const quadVS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+
+const sceneRT = new THREE.WebGLRenderTarget(2, 2, {
+  type: THREE.HalfFloatType,
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+  depthBuffer: true,
+  stencilBuffer: false
+});
+const brightRT = makeRT(2, 2);
+const blurRTs = [[makeRT(2, 2), makeRT(2, 2)], [makeRT(2, 2), makeRT(2, 2)], [makeRT(2, 2), makeRT(2, 2)]];
+
+const brightQuad = makeFSQuad(new THREE.ShaderMaterial({
+  uniforms: { tIn: { value: null }, uThreshold: { value: 0.44 } },
+  vertexShader: quadVS,
+  fragmentShader: `
+    uniform sampler2D tIn;
+    uniform float uThreshold;
+    varying vec2 vUv;
+    void main() {
+      vec3 c = max(texture2D(tIn, vUv).rgb, vec3(0.0));
+      float l = max(c.r, max(c.g, c.b));
+      float soft = smoothstep(uThreshold * 0.45, uThreshold * 1.45, l);
+      vec3 clamped = c / (1.0 + l * 0.80);
+      gl_FragColor = vec4(clamped * soft, 1.0);
+    }
+  `
+}));
+
+const blurQuad = makeFSQuad(new THREE.ShaderMaterial({
+  uniforms: { tIn: { value: null }, uDir: { value: new THREE.Vector2(1, 0) } },
+  vertexShader: quadVS,
+  fragmentShader: `
+    uniform sampler2D tIn;
+    uniform vec2 uDir;
+    varying vec2 vUv;
+    void main() {
+      vec3 sum = texture2D(tIn, vUv).rgb * 0.1633;
+      sum += (texture2D(tIn, vUv + uDir * 1.41).rgb + texture2D(tIn, vUv - uDir * 1.41).rgb) * 0.2448;
+      sum += (texture2D(tIn, vUv + uDir * 3.32).rgb + texture2D(tIn, vUv - uDir * 3.32).rgb) * 0.1232;
+      sum += (texture2D(tIn, vUv + uDir * 5.25).rgb + texture2D(tIn, vUv - uDir * 5.25).rgb) * 0.0420;
+      sum += (texture2D(tIn, vUv + uDir * 7.20).rgb + texture2D(tIn, vUv - uDir * 7.20).rgb) * 0.0083;
+      gl_FragColor = vec4(sum, 1.0);
+    }
+  `
+}));
+
+const finalQuad = makeFSQuad(new THREE.ShaderMaterial({
+  uniforms: {
+    tScene: { value: null }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null },
+    uBloom: { value: bloomStrength }, uExposure: { value: 1.02 }
+  },
+  vertexShader: quadVS,
+  fragmentShader: `
+    uniform sampler2D tScene, tB0, tB1, tB2;
+    uniform float uBloom, uExposure;
+    varying vec2 vUv;
+    vec3 acesFilm(vec3 x) {
+      return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    }
+    vec3 linearToSRGB(vec3 c) {
+      c = clamp(c, 0.0, 1.0);
+      vec3 lo = c * 12.92;
+      vec3 hi = 1.055 * pow(max(c, vec3(0.00001)), vec3(1.0 / 2.4)) - 0.055;
+      return mix(lo, hi, step(vec3(0.0031308), c));
+    }
+    void main() {
+      vec3 base = max(texture2D(tScene, vUv).rgb, vec3(0.0));
+      vec3 glow = vec3(0.0);
+      if (uBloom > 0.001) {
+        vec3 b0 = texture2D(tB0, vUv).rgb;
+        vec3 b1 = texture2D(tB1, vUv).rgb;
+        vec3 b2 = texture2D(tB2, vUv).rgb;
+        glow = (b0 * 0.50 + b1 * 0.34 + b2 * 0.24) * uBloom;
+        float gl = max(glow.r, max(glow.g, glow.b));
+        glow *= smoothstep(0.0015, 0.015, gl);
+      }
+      vec3 hdr = (base + glow) * uExposure;
+      // Subtle cinema color grade: emerald shadows, muted rich blues/violets, slightly reduced RGB neon!
+      float lum = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
+      vec3 sat = max(mix(vec3(lum), hdr, 0.96), vec3(0.0));
+      vec3 graded = sat * vec3(0.96, 1.02, 1.00);
+      vec3 mapped = acesFilm(graded);
+      // Gentle vignette preserves visible emerald-navy atmosphere even in corners
+      float d = length(vUv - 0.5);
+      mapped *= mix(0.76, 1.0, smoothstep(0.95, 0.35, d));
+      gl_FragColor = vec4(linearToSRGB(mapped), 1.0);
+    }
+  `
+}));
+
+function renderFrame() {
+  renderer.setRenderTarget(sceneRT);
+  renderer.clear();
+  // First draw rich procedural cosmic nebula backdrop with NO depth write
+  renderer.render(bgScene, bgCam);
+  renderer.clearDepth();
+  // Then draw volumetric clouds, dark silhouette cores, luminous filaments & particles!
+  renderer.render(scene, camera);
+
+  if (bloomStrength > 0.001) {
+    brightQuad.mat.uniforms.tIn.value = sceneRT.texture;
+    renderer.setRenderTarget(brightRT);
+    renderer.render(brightQuad.scene, brightQuad.camera);
+    let src = brightRT;
+    for (let i = 0; i < 3; i++) {
+      const [hRT, vRT] = blurRTs[i];
+      blurQuad.mat.uniforms.tIn.value = src.texture;
+      blurQuad.mat.uniforms.uDir.value.set(1.0 / hRT.width, 0.0);
+      renderer.setRenderTarget(hRT);
+      renderer.render(blurQuad.scene, blurQuad.camera);
+      blurQuad.mat.uniforms.tIn.value = hRT.texture;
+      blurQuad.mat.uniforms.uDir.value.set(0.0, 1.0 / vRT.height);
+      renderer.setRenderTarget(vRT);
+      renderer.render(blurQuad.scene, blurQuad.camera);
+      src = vRT;
+    }
+    const [h2, v2] = blurRTs[2];
+    blurQuad.mat.uniforms.tIn.value = v2.texture;
+    blurQuad.mat.uniforms.uDir.value.set(1.7 / h2.width, 0.0);
+    renderer.setRenderTarget(h2);
+    renderer.render(blurQuad.scene, blurQuad.camera);
+    blurQuad.mat.uniforms.tIn.value = h2.texture;
+    blurQuad.mat.uniforms.uDir.value.set(0.0, 1.7 / v2.height);
+    renderer.setRenderTarget(v2);
+    renderer.render(blurQuad.scene, blurQuad.camera);
+
+    finalQuad.mat.uniforms.tB0.value = blurRTs[0][1].texture;
+    finalQuad.mat.uniforms.tB1.value = blurRTs[1][1].texture;
+    finalQuad.mat.uniforms.tB2.value = blurRTs[2][1].texture;
+  }
+
+  finalQuad.mat.uniforms.tScene.value = sceneRT.texture;
+  finalQuad.mat.uniforms.uBloom.value = bloomStrength;
+  renderer.setRenderTarget(null);
+  renderer.render(finalQuad.scene, finalQuad.camera);
+}
+
+// ---------------------------------------------------------------------------
+// 11. 40-SECOND CINEMATIC TIMELINE & CAMERA (Monumental Push-In + Subtle Drift)
+// ---------------------------------------------------------------------------
+const camKeys = [
+  [0.0,   0,  18, 224,  0, 19, 0],   // Opening cosmic clouds gathering, immense scale
+  [7.0,  10,  19, 214,  0, 19, 0],   // Deep emerald roots & thick trunk igniting
+  [14.0,  6,  22, 204,  0, 20, 0],   // Monumental crown arms & crossovers weaving
+  [21.0, -5,  24, 196,  0, 21, 0],   // Full Yggdrasil revealed with generous negative space!
+  [29.0,-10,  22, 192,  0, 20, 0],   // Slow monumental drift left
+  [35.0,  5,  21, 190,  0, 20, 0],   // Subtle awe-struck breathing push
+  [40.0,  0,  22, 193,  0, 20, 0]    // Enduring living cosmic tree vista
+];
+const posCurve = new THREE.CatmullRomCurve3(camKeys.map(k => V(k[1], k[2], k[3])), false, 'centripetal');
+const tgtCurve = new THREE.CatmullRomCurve3(camKeys.map(k => V(k[4], k[5], k[6])), false, 'centripetal');
+
+const viewPresets = {
+  front:  { pos: [0, centerY + 2, heroDist], target: [0, centerY + 1, 0] },
+  hero:   { pos: [34, centerY + 6, heroDist * 0.96], target: [0, centerY + 1, 0] },
+  side:   { pos: [heroDist, centerY + 2, 0], target: [0, centerY + 1, 0] },
+  trunk:  { pos: [0, 13, 62], target: [0, 12, 0] },
+  canopy: { pos: [0, 48, 118], target: [0, 40, 0] },
+  roots:  { pos: [0, -16, 98], target: [0, -14, 0] },
+  top:    { pos: [0, tree.bounds.maxY + 125, 18], target: [0, 28, 0] },
+  under:  { pos: [0, tree.bounds.minY - 96, 22], target: [0, 4, 0] }
+};
+
+// Reusable vectors (zero allocations inside render loop!)
+const _camRight = V(1, 0, 0), _camUp = V(0, 1, 0), _camBack = V(0, 0, 1);
+
+let T = FIXED_T !== null ? FIXED_T : 0;
+let playing = (FIXED_T === null);
+let free = false;
+let orb = { a: 0.06, e: 0.04, r: heroDist };
+let last = performance.now();
+let q = 1.0;
+
+function setDensity(v) {
+  $('dens').value = v;
+  const fCount = Math.max(1, Math.floor(filBundle.filamentCount * v));
+  filBundle.lg.setDrawRange(0, filBundle.filVertPrefix[fCount]);
+  filBundle.pg.setDrawRange(0, Math.floor(filBundle.particleCount * v));
+}
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  // Strictly cap pixel ratio at 1.5 for smooth 60 FPS!
+  const r = Math.min(devicePixelRatio || 1, 1.5, 0.75 + q * 0.75);
+  renderer.setPixelRatio(r);
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.fov = w < h ? 70 : 46;
+  camera.updateProjectionMatrix();
+  uni.uPx.value = r;
+  uni.uAspect.value = w / Math.max(1, h);
+
+  const pw = Math.max(2, Math.floor(w * r));
+  const ph = Math.max(2, Math.floor(h * r));
+  sceneRT.setSize(pw, ph);
+  brightRT.setSize(Math.max(2, pw >> 1), Math.max(2, ph >> 1));
+  blurRTs[0][0].setSize(Math.max(2, pw >> 1), Math.max(2, ph >> 1));
+  blurRTs[0][1].setSize(Math.max(2, pw >> 1), Math.max(2, ph >> 1));
+  blurRTs[1][0].setSize(Math.max(2, pw >> 2), Math.max(2, ph >> 2));
+  blurRTs[1][1].setSize(Math.max(2, pw >> 2), Math.max(2, ph >> 2));
+  blurRTs[2][0].setSize(Math.max(2, pw >> 3), Math.max(2, ph >> 3));
+  blurRTs[2][1].setSize(Math.max(2, pw >> 3), Math.max(2, ph >> 3));
+}
+
+function evaluateCinematicCamera(t) {
+  let i = 0;
+  while (i < camKeys.length - 2 && t > camKeys[i + 1][0]) i++;
+  const segT = clamp((t - camKeys[i][0]) / (camKeys[i + 1][0] - camKeys[i][0]), 0, 1);
+  const u = (i + segT * 0.45 + ss(0, 1, segT) * 0.55) / (camKeys.length - 1);
+  camera.position.copy(posCurve.getPoint(u));
+  // Extremely subtle living camera drift after formation completes
+  const postDrift = ss(18.0, 24.0, t);
+  camera.position.x += Math.sin(t * 0.17) * 1.4 * postDrift;
+  camera.position.y += Math.cos(t * 0.13) * 0.9 * postDrift;
+  camera.lookAt(tgtCurve.getPoint(u));
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  if (playing) {
+    T = Math.min(40, T + dt * parseFloat($('speed').value));
+    if (T >= 40) { playing = false; $('play').textContent = 'Play'; }
+  }
+
+  // Seamless living time after formation!
+  uni.uTime.value = (free && !playing) ? now / 1000 : T;
+
+  if (!VIEW_PRESET) {
+    // 10-step progressive cosmic formation (0..21s), living forever afterward!
+    uni.uNebulaGather.value = ss(0.0, 3.8, T);
+    uni.uCoreSpark.value    = ss(0.3, 3.4, T);
+    uni.uGrow.value         = ss(1.8, 20.0, T) * 1.06;
+    uni.uTreeLight.value    = ss(4.5, 21.0, T);
+  } else {
+    uni.uNebulaGather.value = 1.0;
+    uni.uCoreSpark.value    = 1.0;
+    uni.uGrow.value         = 1.15;
+    uni.uTreeLight.value    = 1.0;
+  }
+
+  if (VIEW_PRESET && viewPresets[VIEW_PRESET]) {
+    const vp = viewPresets[VIEW_PRESET];
+    camera.position.set(...vp.pos);
+    camera.lookAt(...vp.target);
+  } else if (free) {
+    camera.position.set(
+      Math.sin(orb.a) * Math.cos(orb.e) * orb.r,
+      centerY + Math.sin(orb.e) * orb.r,
+      Math.cos(orb.a) * Math.cos(orb.e) * orb.r
+    );
+    camera.lookAt(0, centerY + 1, 0);
+  } else {
+    evaluateCinematicCamera(T);
+  }
+
+  camera.updateMatrixWorld();
+  camera.matrixWorld.extractBasis(_camRight, _camUp, _camBack);
+  uni.uCamRight.value.copy(_camRight);
+  uni.uCamUp.value.copy(_camUp);
+  uni.uCamPos.value.copy(camera.position);
+
+  $('seek').value = T;
+  $('time').textContent = T.toFixed(1) + ' / 40.0 s';
+  $('play').textContent = playing ? 'Pause' : 'Play';
+
+  renderFrame();
+}
+
+// Controls
+$('play').onclick = () => { if (T >= 40) T = 0; playing = !playing; $('play').textContent = playing ? 'Pause' : 'Play'; };
+$('restart').onclick = () => { T = 0; playing = true; $('play').textContent = 'Pause'; };
+$('seek').oninput = e => { T = +e.target.value; };
+$('cam').onclick = () => { free = !free; $('cam').textContent = free ? 'Cinematic camera' : 'Free camera'; };
+$('quality').onchange = e => { q = +e.target.value; setDensity(q); resize(); };
+$('dens').oninput = e => setDensity(+e.target.value);
+$('bloom').oninput = e => { bloomStrength = +e.target.value; };
+$('full').onclick = () => {
+  const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
+  p?.catch(() => {});
+};
+const hide = () => $('ui').classList.toggle('off');
+$('hide').onclick = hide;
+addEventListener('keydown', e => { if (e.key.toLowerCase() === 'h') hide(); });
+
+$('shot').onclick = () => {
+  renderer.domElement.toBlob(b => {
+    if (!b) return;
+    const url = URL.createObjectURL(b);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'yggdrasil.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+};
+
+const c = renderer.domElement, pts = new Map();
+c.onpointerdown = e => { c.setPointerCapture(e.pointerId); pts.set(e.pointerId, e); };
+c.onpointerup = c.onpointercancel = e => pts.delete(e.pointerId);
+c.onpointermove = e => {
+  const o = pts.get(e.pointerId);
+  if (!o || !free) return;
+  if (pts.size === 2) {
+    const other = [...pts.values()].find(p => p.pointerId !== e.pointerId);
+    const d = p => Math.hypot(p.clientX - other.clientX, p.clientY - other.clientY);
+    orb.r = clamp(orb.r * d(o) / Math.max(1, d(e)), 14, 280);
+  } else {
+    orb.a -= (e.clientX - o.clientX) * 0.006;
+    orb.e = clamp(orb.e + (e.clientY - o.clientY) * 0.006, -1.45, 1.45);
+  }
+  pts.set(e.pointerId, e);
+};
+c.addEventListener('wheel', e => {
+  e.preventDefault();
+  orb.r = clamp(orb.r * (1 + e.deltaY * 0.001), 14, 280);
+}, { passive: false });
+
+addEventListener('resize', resize);
+setDensity(DEFAULT_DENSITY);
+resize();
+requestAnimationFrame(frame);
+
+console.log('Yggdrasil ready:', {
+  branches: tree.branches.length,
+  masters: tree.masterTimelines.length,
+  bridges: tree.bridges.length,
+  filaments: filBundle.filamentCount,
+  segments: filBundle.segCount,
+  particles: filBundle.particleCount,
+  bounds: tree.bounds
+});
+})();
+</script>
+</body>
+</html>
