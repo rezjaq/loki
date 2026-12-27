@@ -53,7 +53,7 @@ button:disabled{opacity:.4;cursor:default}
 </head>
 <body>
 <div id="loader" role="status"><span>Awakening Yggdrasil…</span></div>
-<button id="soundBtn" hidden>🔈 Tap for sound</button>
+<button id="soundBtn" hidden>🔈 Click or tap anywhere for sound</button>
 <div id="ui">
   <div id="settings" hidden>
     <button id="replay2">Replay formation</button>
@@ -1102,13 +1102,14 @@ function buildDarkOrganicCores() {
   g.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
   g.setAttribute('aMeta', new THREE.Float32BufferAttribute(meta, 4));
 
+  noiseTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const mat = new THREE.ShaderMaterial({
-    uniforms: uni,
+    uniforms: Object.assign({ tNoise: { value: noiseTex } }, uni),
     vertexShader: `
       uniform float uTime;
       attribute vec3 aColor;
       attribute vec4 aMeta;
-      varying vec3 vColor, vNormalView, vViewDir;
+      varying vec3 vColor, vNormalView, vViewDir, vBark, vBarkN;
       varying float vU, vFade, vOrder, vDist, vWorldY;
       ${SWAY_GLSL}
       void main() {
@@ -1121,13 +1122,16 @@ function buildDarkOrganicCores() {
         vU = aMeta.x;
         vFade = aMeta.y;
         vOrder = aMeta.z;
+        vBark = position;
+        vBarkN = normal;
         vDist = -mv.z;
         vWorldY = p.y;
       }
     `,
     fragmentShader: `
       uniform float uTime, uGrow;
-      varying vec3 vColor, vNormalView, vViewDir;
+      uniform sampler2D tNoise;
+      varying vec3 vColor, vNormalView, vViewDir, vBark, vBarkN;
       varying float vU, vFade, vOrder, vDist, vWorldY;
       ${FOG_GLSL}
       void main() {
@@ -1137,7 +1141,12 @@ function buildDarkOrganicCores() {
         float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
         float rim = pow(max(1.0 - ndv, 0.0), 2.4);
         float vein = 0.5 + 0.5 * sin(vU * 22.0 - uTime * 1.4);
-        vec3 c = vColor * (0.48 + 0.42 * ndv) + vColor * rim * (1.35 + 0.80 * vein);
+        vec3 c = vColor * (0.56 + 0.52 * ndv) + vColor * rim * (1.55 + 0.80 * vein);
+        // vertical bark furrows, projected from two sides so they wrap the limb
+        vec2 bw = abs(vBarkN.xz) + 0.001;
+        float bark = (texture2D(tNoise, vec2(vBark.z * 0.09, vBark.y * 0.018)).b * bw.x
+                    + texture2D(tNoise, vec2(vBark.x * 0.09, vBark.y * 0.018)).b * bw.y) / (bw.x + bw.y);
+        c *= 0.45 + 1.15 * smoothstep(0.30, 0.72, bark);
         c = applyCosmicFog(c, vDist, vWorldY);
         gl_FragColor = vec4(c, tip * vFade * 0.94);
       }
@@ -1423,7 +1432,7 @@ function buildFilamentsAndParticles() {
   const lineMat = new THREE.ShaderMaterial({
     uniforms: uni,
     vertexShader: `
-      uniform float uTime, uGrow;
+      uniform float uTime, uGrow, uPx;
       attribute vec3 aColor;
       attribute vec4 aMeta;
       attribute vec2 aExtra;
@@ -1453,7 +1462,7 @@ function buildFilamentsAndParticles() {
           ? vec3(0.58, 0.98, 0.38)
           : (aMeta.y > 1.5 ? vec3(0.20, 0.92, 0.44) : aColor * 1.50 + vec3(0.08, 0.10, 0.18));
         vColor = mix(aColor, crest, clamp(wave * 0.32 + pulse * 0.38 + leadTip * 0.72, 0.0, 0.85));
-        vAlpha = show * lum;
+        vAlpha = show * lum * clamp(pow(uPx, 0.6), 1.0, 1.8);
       }
     `,
     fragmentShader: `
@@ -1908,12 +1917,13 @@ const blurQuad = makeFSQuad(new THREE.ShaderMaterial({
 const finalQuad = makeFSQuad(new THREE.ShaderMaterial({
   uniforms: {
     tScene: { value: null }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null },
-    uBloom: { value: bloomStrength }, uExposure: { value: 1.02 }
+    uBloom: { value: bloomStrength }, uExposure: { value: 1.02 }, uTexel: { value: new THREE.Vector2() }
   },
   vertexShader: quadVS,
   fragmentShader: `
     uniform sampler2D tScene, tB0, tB1, tB2;
     uniform float uBloom, uExposure;
+    uniform vec2 uTexel;
     varying vec2 vUv;
     vec3 acesFilm(vec3 x) {
       return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -1926,12 +1936,17 @@ const finalQuad = makeFSQuad(new THREE.ShaderMaterial({
     }
     void main() {
       vec3 base = max(texture2D(tScene, vUv).rgb, vec3(0.0));
+      // unsharp mask, limited to the neighbourhood's own range so edges get crisper without halos
+      vec3 n = texture2D(tScene, vUv + vec2(0.0, uTexel.y)).rgb, so = texture2D(tScene, vUv - vec2(0.0, uTexel.y)).rgb;
+      vec3 e = texture2D(tScene, vUv + vec2(uTexel.x, 0.0)).rgb, we = texture2D(tScene, vUv - vec2(uTexel.x, 0.0)).rgb;
+      vec3 lo4 = min(base, min(min(n, so), min(e, we))), hi4 = max(base, max(max(n, so), max(e, we)));
+      base = clamp(base + (base - (n + so + e + we) * 0.25) * 0.55, max(lo4, vec3(0.0)), hi4);
       vec3 glow = vec3(0.0);
       if (uBloom > 0.001) {
         vec3 b0 = texture2D(tB0, vUv).rgb;
         vec3 b1 = texture2D(tB1, vUv).rgb;
         vec3 b2 = texture2D(tB2, vUv).rgb;
-        glow = (b0 * 0.66 + b1 * 0.28 + b2 * 0.12) * uBloom;
+        glow = (b0 * 0.70 + b1 * 0.22 + b2 * 0.07) * uBloom;
         float gl = max(glow.r, max(glow.g, glow.b));
         glow *= smoothstep(0.0015, 0.015, gl);
       }
@@ -2029,12 +2044,11 @@ let playing = (FIXED_T === null);
 let free = false;
 let orb = { a: 0.06, e: 0.04, r: heroDist };
 let last = performance.now();
-const isMobile = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
-let q = isMobile ? 0.65 : 1.0;
+let q = 1.0;            // Ultra on every device from the first frame
 let formed = false;    // true once the timeline has really reached its end; only Replay clears it
 let rewind = null;     // short dissolve back to the seed before a replay
 let lift = 0;          // short screens: raise the framing so the panel does not sit on the roots
-let shown = false;     // loading text removed after the first rendered frame
+let shown = false, frames = 0; // the loader stays until the scene has really been drawn
 
 function setDensity(v) {
   $('dens').value = v;
@@ -2043,34 +2057,38 @@ function setDensity(v) {
   filBundle.pg.setDrawRange(0, Math.floor(filBundle.particleCount * v));
 }
 
-// Adaptive resolution: step down on sustained slow frames, back up when there is headroom
+// Resolution. The canvas always matches the screen's physical pixels. At Ultra the scene is also
+// supersampled on low-density screens. Only a device that cannot keep up gives any of this back:
+// first the supersampling, then (below about 22 fps) resolution and finally one visible quality step.
 let living = 0;
-let resScale = 1, avgMs = 16.7, nextAdapt = 4000, prev = 0;
+let superScale = 1.5, emergency = 1, avgMs = 16.7, nextAdapt = Infinity, prev = 0;
 function adapt(now) {
   if (prev) avgMs += (Math.min(now - prev, 100) - avgMs) * 0.05;
   prev = now;
-  if (now < nextAdapt) return;
-  // phones: if the lowest resolution step is still too slow, drop one quality level
-  if (isMobile && avgMs > 30 && resScale <= 0.8 && q > 0.4) {
-    q = q > 0.65 ? 0.65 : 0.4;
-    $('quality').value = String(q); setDensity(Math.max(q, 0.6));
-    resScale = 1; nextAdapt = now + 4000; resize(); return;
-  }
-  const n = avgMs > 22 ? Math.max(0.8, resScale - 0.05) : avgMs < 17.5 ? Math.min(1, resScale + 0.05) : resScale;
+  if (now < nextAdapt || document.hidden) return;
   nextAdapt = now + 2500;
-  if (n !== resScale) { resScale = n; resize(); }
+  if (avgMs > 24 && superScale > 1 && q >= 1) superScale = Math.max(1, superScale - 0.25);
+  else if (avgMs > 45 && emergency > 0.75) emergency -= 0.125;
+  else if (avgMs > 45 && q > 0.4) {
+    q = q > 0.85 ? 0.85 : q > 0.65 ? 0.65 : 0.4;
+    $('quality').value = String(q); setDensity(q);
+    emergency = 1; nextAdapt = now + 5000;
+  } else return;
+  resize();
 }
 
-const cloudScale = () => q >= 1 ? 0.75 : q >= 0.85 ? 0.62 : q >= 0.65 ? 0.5 : 0.35;
 function resize() {
   const w = innerWidth, h = innerHeight;
-  // Strictly cap pixel ratio at 1.5 for smooth 60 FPS!
-  const budget = q >= 1 ? 3.7e6 : q >= 0.85 ? 2.8e6 : q >= 0.65 ? 2.1e6 : 1.3e6;
-  const r = Math.min(devicePixelRatio || 1, 2, Math.sqrt(budget / (w * h))) * resScale;
-  renderer.setPixelRatio(r);
+  const dpr = Math.min(devicePixelRatio || 1, 3);
+  const level = q >= 1 ? 1 : q >= 0.85 ? 1 : q >= 0.65 ? 0.75 : 0.55;
+  const out = Math.min(dpr * level, Math.sqrt(8.3e6 / (w * h))) * emergency; // canvas, up to 4K
+  const ss = q >= 1 ? Math.max(1, Math.min(superScale, 2 / dpr)) : 1;
+  const maxSide = renderer.capabilities.maxTextureSize;
+  const r = Math.min(out * ss, Math.sqrt(8.3e6 / (w * h)), maxSide / Math.max(w, h)); // scene buffer
+  renderer.setPixelRatio(out);
   renderer.setSize(w, h);
   camera.aspect = w / h;
-  camera.fov = w < h ? 70 : 46;
+  camera.fov = w < h ? 70 : 40;
   camera.updateProjectionMatrix();
   refit();
   uni.uPx.value = r;
@@ -2079,19 +2097,28 @@ function resize() {
   const pw = Math.max(2, Math.floor(w * r));
   const ph = Math.max(2, Math.floor(h * r));
   if (sceneRT.samples !== undefined) {
-    const samples = q >= 0.85 && r < 1.75 ? 4 : 0;
+    const samples = q >= 0.85 ? (r < 2.2 ? 4 : 2) : 0;
     if (samples !== sceneRT.samples) { sceneRT.dispose(); sceneRT.samples = samples; }
   }
   sceneRT.setSize(pw, ph);
-  brightRT.setSize(Math.max(2, pw >> 1), Math.max(2, ph >> 1));
-  cloudBackRT.setSize(Math.max(2, Math.floor(pw * cloudScale())), Math.max(2, Math.floor(ph * cloudScale())));
-  cloudFrontRT.setSize(Math.max(2, Math.floor(pw * cloudScale())), Math.max(2, Math.floor(ph * cloudScale())));
-  blurRTs[0][0].setSize(Math.max(2, pw >> 1), Math.max(2, ph >> 1));
-  blurRTs[0][1].setSize(Math.max(2, pw >> 1), Math.max(2, ph >> 1));
-  blurRTs[1][0].setSize(Math.max(2, pw >> 2), Math.max(2, ph >> 2));
-  blurRTs[1][1].setSize(Math.max(2, pw >> 2), Math.max(2, ph >> 2));
-  blurRTs[2][0].setSize(Math.max(2, pw >> 3), Math.max(2, ph >> 3));
-  blurRTs[2][1].setSize(Math.max(2, pw >> 3), Math.max(2, ph >> 3));
+  finalQuad.mat.uniforms.uTexel.value.set(1 / pw, 1 / ph);
+  // clouds and bloom are soft by nature: size them from the screen, not from the supersampled buffer
+  const cloudScale = q >= 1 ? 0.75 : q >= 0.85 ? 0.62 : q >= 0.65 ? 0.6 : 0.5;
+  const cw = Math.max(2, Math.floor(w * Math.min(out, 2) * cloudScale));
+  const ch = Math.max(2, Math.floor(h * Math.min(out, 2) * cloudScale));
+  cloudBackRT.setSize(cw, ch);
+  cloudFrontRT.setSize(cw, ch);
+  const bw = Math.floor(w * Math.min(out, 1.5)), bh = Math.floor(h * Math.min(out, 1.5));
+  const half = (n, k) => Math.max(2, n >> k);
+  brightRT.setSize(half(bw, 1), half(bh, 1));
+  blurRTs.forEach((pair, i) => pair.forEach(rt => rt.setSize(half(bw, i + 1), half(bh, i + 1))));
+}
+// a window drag fires many resize events: rebuild the buffers at most once per frame
+let resizeQueued = false;
+function queueResize() {
+  if (resizeQueued) return;
+  resizeQueued = true;
+  requestAnimationFrame(() => { resizeQueued = false; resize(); });
 }
 
 // ---------------------------------------------------------------------------
@@ -2100,12 +2127,15 @@ function resize() {
 // Every pose is cylindrical around the tree axis: [azimuth, radius, height, targetHeight].
 // Blending in this space swings around the tree instead of cutting through it.
 const fitPoints = [];
-for (const br of tree.branches) for (let i = 0; i < br.points.length; i += 3) fitPoints.push(br.points[i].clone().multiplyScalar(TREE_SCALE));
-for (const br of tree.branches) fitPoints.push(br.points[br.points.length - 1].clone().multiplyScalar(TREE_SCALE));
+// frame the wood itself; the hair-thin outer tendrils may run past the edge of the picture
+const wood = tree.branches.filter(br => br.region !== 'bridge' && br.region !== 'master');
+for (const br of wood) for (let i = 0; i < br.points.length; i += 3) fitPoints.push(br.points[i].clone().multiplyScalar(TREE_SCALE));
+for (const br of wood) fitPoints.push(br.points[br.points.length - 1].clone().multiplyScalar(TREE_SCALE));
 const midY = centerY * TREE_SCALE;
 
 // smallest distance at which every branch tip is inside the frame, for a given viewing angle
-function fitDistance(az, el, aimY, margin = 0.95) {
+function fitDistance(az, el, aimY) {
+  const mx = camera.aspect < 1 ? 1.02 : 0.97, my = 1.01; // only the outermost twig tips may graze the edge
   const tv = Math.tan(camera.fov * Math.PI / 360), th = tv * camera.aspect;
   const bz = V(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
   const bx = V(Math.cos(az), 0, -Math.sin(az)), by = bz.clone().cross(bx), p = V();
@@ -2113,7 +2143,7 @@ function fitDistance(az, el, aimY, margin = 0.95) {
   for (const point of fitPoints) {
     p.copy(point); p.y -= aimY;
     const z = p.dot(bz);
-    d = Math.max(d, z + Math.abs(p.dot(bx)) / (th * margin), z + Math.abs(p.dot(by)) / (tv * margin));
+    d = Math.max(d, z + Math.abs(p.dot(bx)) / (th * mx), z + Math.abs(p.dot(by)) / (tv * my));
   }
   return d;
 }
@@ -2137,18 +2167,18 @@ function refit() {
 const ease = x => { x = clamp(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
 const orbital = (out, az, el, d, y) => { out[0] = az; out[1] = d * Math.cos(el); out[2] = y + d * Math.sin(el); out[3] = y; return out; };
 const SHOTS = [
-  { id: 'establish', name: 'Establishing', len: 20, pose: (u, o) => { const e = ease(u); return orbital(o, lerp(-0.22, 0.06, e), lerp(0.10, 0.05, e), fit.front.d * lerp(1.42, 1.0, e), fit.front.y); } },
+  { id: 'establish', name: 'Establishing', len: 20, pose: (u, o) => { const e = ease(u); return orbital(o, lerp(-0.22, 0.06, e), lerp(0.10, 0.05, e), fit.front.d * lerp(1.14, 1.0, e), fit.front.y); } },
   { id: 'low', name: 'Low angle', len: 22, pose: (u, o) => { const e = ease(u);
-      o[0] = lerp(0.35, -0.12, e); o[1] = fit.front.d * lerp(0.52, 0.47, e);
+      o[0] = lerp(0.35, -0.12, e); o[1] = fit.front.d * lerp(0.66, 0.60, e);
       o[2] = lerp(-30, -26, e); o[3] = lerp(-6, 52, ease((u - 0.08) / 0.84));
       o[4] = 14 * ease((u - 0.2) / 0.75); return o; } }, // wider lens as the crown is revealed
   { id: 'orbit', name: 'Orbit', len: 40, pose: (u, o) => { const e = lerp(u, ease(u), 0.55); return orbital(o, -0.12 + e * 2.5, 0.08 + 0.07 * Math.sin(Math.PI * e), fit.orbit.d * 1.01, fit.orbit.y); } },
-  { id: 'aerial', name: 'Aerial', len: 22, pose: (u, o) => { const e = ease(u); return orbital(o, lerp(2.4, 3.3, e), lerp(0.12, 0.92, e), lerp(fit.orbit.d * 1.02, fit.aerial.d, e), lerp(fit.orbit.y, fit.aerial.y, e)); } }
+  { id: 'aerial', name: 'Aerial', len: 22, pose: (u, o) => { const e = ease(u); return orbital(o, lerp(2.4, 3.3, e), lerp(0.12, 0.92, e), lerp(fit.orbit.d * 1.02, fit.aerial.d * 1.07, e), lerp(fit.orbit.y, fit.aerial.y, e)); } }
 ];
 
 const cine = { shot: 0, time: 0, auto: true, paused: false, blend: 1, blendLen: 4 };
 const pose = [0, 200, 30, 30, 0], from = [0, 200, 30, 30, 0], live = [0, 200, 30, 30, 0]; // last value: extra field of view
-const baseFov = () => camera.aspect < 1 ? 70 : 46;
+const baseFov = () => camera.aspect < 1 ? 70 : 40;
 
 // remember where the camera is now, so the next shot eases out of it
 function captureCamera() {
@@ -2352,7 +2382,8 @@ function frame(now) {
     updateCinematic(dt);
   }
 
-  const wantLift = formed && innerHeight <= 500 && !$('ui').classList.contains('off') ? 52 : 0;
+  // once the controls appear, raise the picture so they do not sit on the roots
+  const wantLift = formed && !$('ui').classList.contains('off') ? Math.round(Math.min($('ui').offsetHeight * 0.25, innerHeight * 0.05)) : 0;
   if (lift !== wantLift || (lift && camera.view.fullWidth !== innerWidth)) {
     lift = Math.abs(wantLift - lift) < 0.5 ? wantLift : lerp(lift, wantLift, 1 - Math.exp(-dt * 3));
     camera.setViewOffset(innerWidth, innerHeight, 0, lift, innerWidth, innerHeight);
@@ -2372,7 +2403,11 @@ function frame(now) {
 
   leaves.count = Math.floor(leaves.userData.n * +$('dens').value);
   renderFrame();
-  if (!shown) { shown = true; $('loader').classList.add('gone'); }
+  if (!shown && ++frames >= 2) { // two finished Ultra frames are behind the loader
+    shown = true; nextAdapt = now + 6000; avgMs = 16.7;
+    $('loader').classList.add('gone');
+    music.play();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2391,7 +2426,7 @@ const music = (() => {
   $('volLabel').hidden = !canSetVolume;
   const state = { wanted: false, missing: false, level: 0, volume: 0.6 };
   // events browsers accept as a user gesture (touch counts on release, not on touch start)
-  const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'];
+  const GESTURES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
   let armed = false;
   function ui() {
     const on = state.wanted && !state.missing;
@@ -2478,7 +2513,7 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
-$('quality').onchange = e => { q = +e.target.value; setDensity(q); resize(); };
+$('quality').onchange = e => { q = +e.target.value; superScale = 1.5; emergency = 1; setDensity(q); resize(); };
 $('dens').oninput = e => setDensity(+e.target.value);
 $('bloom').oninput = e => { bloomStrength = +e.target.value; };
 const root = document.documentElement;
@@ -2490,7 +2525,7 @@ if (!enterFS) $('full').hidden = true; // e.g. iPhone Safari
 $('full').onclick = () => quietly(() => inFS() ? exitFS.call(document) : enterFS.call(root));
 ['fullscreenchange', 'webkitfullscreenchange'].forEach(n => document.addEventListener(n, () => {
   $('full').textContent = inFS() ? 'Exit fullscreen' : 'Fullscreen';
-  resize();
+  queueResize();
 }));
 const hide = () => { if (formed) $('ui').classList.toggle('off'); };
 $('hide').onclick = hide;
@@ -2551,14 +2586,17 @@ c.onpointermove = e => {
 };
 c.addEventListener('wheel', e => { e.preventDefault(); if (formed && !free) setFree(true); if (free) zoom(Math.exp(e.deltaY * 0.001)); }, { passive: false });
 
-addEventListener('resize', resize);
-window.visualViewport?.addEventListener('resize', resize);
+addEventListener('resize', queueResize);
+window.visualViewport?.addEventListener('resize', queueResize);
 $('quality').value = String(q);
-setDensity(params.has('dens') || !isMobile ? DEFAULT_DENSITY : 0.8);
+setDensity(DEFAULT_DENSITY);
 resize();
 updateCameraUI();
 if (FIXED_T !== null || VIEW_PRESET) setFormed(true); // inspection URLs skip the formation
-music.play();
+// warm-up behind the loader: compile every shader and upload the whole tree before anything is shown
+uni.uGrow.value = 1.15;
+updateCinematic(0);
+renderFrame();
 if (enterFS) quietly(() => enterFS.call(root)); // browsers refuse this without a gesture; the button stays available
 requestAnimationFrame(frame);
 
